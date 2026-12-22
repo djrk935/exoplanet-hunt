@@ -83,7 +83,8 @@ def fetch_tic_params(tics: list[int]) -> pd.DataFrame:
     path = config.DATA_DIR / "catalogs" / "tic_params.parquet"
     cache = pd.read_parquet(path) if path.exists() else pd.DataFrame(columns=TIC_COLS).astype({"tic": np.int64})
     want = sorted({int(t) for t in tics})
-    todo = [t for t in want if t not in set(cache.tic)]
+    have = set(cache.tic)
+    todo = [t for t in want if t not in have]
     new = []
     for i in range(0, len(todo), 500):
         t = Catalogs.query_criteria(catalog="Tic", ID=todo[i : i + 500])
@@ -103,7 +104,10 @@ def fetch_tces(day: str) -> pd.DataFrame:
     page = d / "index.html"
     if not page.exists():
         _download(TCE_PAGE, page)
-    links = re.findall(r'href="([^"]*tcestats\.csv)"', page.read_text())
+    links = list(dict.fromkeys(re.findall(r'href="([^"]*tcestats\.csv)"', page.read_text())))
+    if not links:
+        page.unlink()  # do not keep a bad page cached
+        raise RuntimeError(f"no tcestats.csv links found on {TCE_PAGE}")
     jobs = [(urljoin(TCE_PAGE, h), d / h.rsplit("/", 1)[-1]) for h in links]
     with ThreadPoolExecutor(4) as ex:
         list(ex.map(lambda j: None if j[1].exists() else _download(*j), jobs))

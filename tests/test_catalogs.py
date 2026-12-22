@@ -1,4 +1,5 @@
 import shutil
+import time
 from datetime import date
 from pathlib import Path
 
@@ -117,6 +118,52 @@ def test_fetch_tces_parses_bulk_csvs(tmp_data, monkeypatch):
     row = df.iloc[0]
     assert len(df) == 1 and row.tic == 594723 and row.epoch_bjd == pytest.approx(2461319.2)
     assert (row.period_d, row.duration_h, row.source_file) == (2.05, 2.85, "a_dvr-tcestats.csv")
+
+
+def test_fetch_tces_raises_without_links(tmp_data, monkeypatch):
+    def dl(url, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text("<html>error</html>")
+
+    monkeypatch.setattr(catalogs, "_download", dl)
+    with pytest.raises(RuntimeError, match="tcestats"):
+        catalogs.fetch_tces(DAY)
+    assert not (tmp_data / "catalogs" / DAY / "tce" / "index.html").exists()
+
+
+def test_fetch_tces_dedupes_links(tmp_data, monkeypatch):
+    page = '<a href="/x/a_dvr-tcestats.csv">a</a><a href="/x/a_dvr-tcestats.csv">again</a>'
+    body = "#c\ntceid,ticid,tce_period,tce_time0bt,tce_duration,tce_depth\n1,594723,2.05,4319.2,2.85,17038.2\n"
+    fetched = []
+
+    def dl(url, dest):
+        fetched.append(url)
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(page if url.endswith(".html") else body)
+
+    monkeypatch.setattr(catalogs, "_download", dl)
+    assert len(catalogs.fetch_tces(DAY)) == 1
+    assert sum(u.endswith("tcestats.csv") for u in fetched) == 1
+
+
+def test_tic_params_large_request_is_chunked_and_fast(tmp_data, monkeypatch):
+    n = 120_000
+    seen = []
+
+    def q(**kw):
+        ids = list(kw["ID"])
+        seen.append(len(ids))
+        return Table({"ID": [str(i) for i in ids], "rad": [1.0] * len(ids), "mass": [1.0] * len(ids),
+                      "rho": [1.0] * len(ids), "Teff": [5000.0] * len(ids), "Tmag": [10.0] * len(ids),
+                      "contratio": [0.0] * len(ids), "lumclass": ["DWARF"] * len(ids)})
+
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", q)
+    t0 = time.monotonic()
+    df = catalogs.fetch_tic_params(list(range(1, n + 1)))
+    assert len(df) == n and seen == [500] * 240
+    assert time.monotonic() - t0 < 30
+    seen.clear()
+    assert len(catalogs.fetch_tic_params(list(range(1, n + 1)))) == n and seen == []  # cached, no O(n^2)
 
 
 @pytest.mark.network
