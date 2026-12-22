@@ -1,11 +1,13 @@
 """Search stage on synthetic stars built through prepare_star; each star is built once per module."""
+from dataclasses import replace
+
 import numpy as np
 import pytest
 
 from exoplanets import config, engine, search
 from exoplanets.prepare import load_star, prepare_star
-from exoplanets.search import (Candidate, Event, find_events, link_events, local_sigma, read_candidates,
-                               search_star, write_candidates)
+from exoplanets.search import (Candidate, Event, find_events, find_periodic, link_events, local_sigma,
+                               read_candidates, search_star, write_candidates)
 from synth import box, make_time, noisy_flux, write_sector_fits
 
 LEVEL = 5000.0
@@ -14,6 +16,7 @@ T_MONO = START[2] + 6.0
 T_DUO, DT_DUO = START[1] + 8.0, 81.3  # second box in sector 4; t + DT/2 lands on sector 2 data
 T_GAP = (START[1] + 9.0, START[68] + 7.0)
 P_PER, T_PER, D_PER = 3.7, START[1] + 1.3, 0.12
+P_TWO, T_TWO, D_TWO = 5.3, START[1] + 2.1, 0.15  # the second planet of the two-planet star
 
 
 def _star(tic, sectors, model=lambda t: 1.0, rel_noise=3e-4, seed=0, invert=False, dump_at=None):
@@ -80,6 +83,12 @@ def strong_periodic_star():
 
 
 @pytest.fixture(scope="module")
+def two_planet_star():
+    second = lambda t: box((t - T_TWO + P_TWO / 2) % P_TWO - P_TWO / 2, 0.0, D_TWO, 1200e-6)
+    return _star(107, [1, 2, 3], lambda t: _periodic(t) * second(t), rel_noise=1.5e-3, seed=70)
+
+
+@pytest.fixture(scope="module")
 def gap_star():
     return _star(105, [1, 68], lambda t: box(t, T_GAP[0], 0.25, 2500e-6) * box(t, T_GAP[1], 0.25, 2500e-6))
 
@@ -97,7 +106,7 @@ def test_duo_and_aliases(duo_cands):
     assert len(duos) == 1
     d = duos[0]
     assert d.period == pytest.approx(81.3, abs=0.05) and not any(abs(a - 81.3 / 2) < 0.1 for a in d.aliases)
-    assert d.aliases == sorted(d.aliases, reverse=True) and d.aliases[0] == pytest.approx(d.period)
+    assert d.aliases == sorted(d.aliases, reverse=True) and d.period == d.aliases[0]
     assert [e.sector for e in d.events] == [1, 4] and d.t0 == d.events[0].t0
     assert d.snr == pytest.approx(np.hypot(*[e.snr_d for e in d.events]))
     assert not [x for x in duo_cands if x.kind == "mono"]  # both events belong to the duo
@@ -128,13 +137,71 @@ def _ev(t0, sector, depth=1e-3):
                  sector=sector, n_in=144, dist_gap=1.0, dist_dump=np.inf)
 
 
-def test_link_events(mono_star):
-    on_p = [_ev(1330.0, 1), _ev(1340.02, 1), _ev(1359.98, 2)]  # epochs 0, 1 and 3 of P = 10 d
-    odd = _ev(1350.0, 1, depth=5e-3)  # epoch 2, but its depth is inconsistent
-    (p,) = link_events(mono_star, [odd] + on_p)
-    assert p.kind == "periodic" and p.events == on_p and p.aliases == [] and p.sde is None
-    assert p.period == pytest.approx(10.0, abs=0.02) and p.t0 == pytest.approx(1330.0, abs=0.02)
-    assert link_events(mono_star, on_p[:2]) == []  # two events in one sector: neither periodic nor duo
+def test_link_events(strong_periodic_star):
+    ev = find_events(strong_periodic_star)  # one event per transit, with real dips at every predicted time
+    (p,) = [c for c in link_events(strong_periodic_star, ev) if c.kind == "periodic"]
+    assert abs(p.period - 3.7) / 3.7 < 0.01 and len(p.events) >= 20 and p.aliases == [] and p.sde is None
+    assert abs((p.t0 - T_PER + P_PER / 2) % P_PER - P_PER / 2) < D_PER
+    odd = replace(ev[5], depth=5 * ev[5].depth)  # a transit event with an inconsistent depth
+    (q,) = [c for c in link_events(strong_periodic_star, ev[:5] + [odd] + ev[6:]) if c.kind == "periodic"]
+    assert odd not in q.events and len(q.events) >= 20
+    assert link_events(strong_periodic_star, ev[:2]) == []  # two events in one sector: neither periodic nor duo
+
+
+def test_chance_links_rejected(mono_star):
+    # consistent events at random times where the star has no dips: some short trial period links several of
+    # them by chance, but its other predicted transits land on good data with no dip
+    t = np.sort(np.random.default_rng(5).uniform(START[1] + 1, START[1] + 26, 12))
+    assert link_events(mono_star, [_ev(x, 1) for x in t]) == []
+
+
+def test_duo_ids_share_event(duo_star):
+    a, b = find_events(duo_star)  # the boxes in sectors 1 and 4
+    c = replace(b, t0=1430.0)  # a consistent event later in sector 4: duos (a, b) and (a, c) share a
+    duos = link_events(duo_star, [a, b, c])
+    base = f"102-duo-{a.t0:.3f}"
+    assert [(d.kind, d.id) for d in duos] == [("duo", base), ("duo", base + "-2")]
+    assert [d.events for d in duos] == [[a, b], [a, c]] and [d.period for d in duos] == [d.aliases[0] for d in duos]
+
+
+def test_duo_needs_its_own_dt(duo_star):
+    a, _ = find_events(duo_star)
+    b = replace(a, t0=a.t0 + 40.0, sector=2)  # b + 40 d lands on sector 4 data with no dip: dT is ruled out
+    # every dT/n also predicts that time, so no alias survives and the pair is not a duo
+    assert link_events(duo_star, [a, b]) == []
+
+
+def _count_bls(monkeypatch):
+    calls, real = [], engine.bls
+    monkeypatch.setattr(engine, "bls", lambda *a, **kw: calls.append(1) or real(*a, **kw))
+    return calls
+
+
+def test_bls_second_signal_after_masking(two_planet_star, monkeypatch):
+    calls = _count_bls(monkeypatch)
+    monkeypatch.setattr(search, "MAX_SIGNALS", 4)  # so stopping after pass 3 can only come from its rejected peak
+    periods = sorted(c.period for c in find_periodic(two_planet_star))
+    assert len(periods) == 2 and abs(periods[0] / P_PER - 1) < 0.01 and abs(periods[1] / P_TWO - 1) < 0.01
+    assert len(calls) == 3
+
+
+def test_bls_stops_when_masking_leaves_too_few_cadences(periodic_star, monkeypatch):
+    calls = _count_bls(monkeypatch)
+    usable = np.sum(periodic_star.good & np.isfinite(periodic_star.flat_err[1.0]))
+    monkeypatch.setattr(search, "MIN_CADENCES", int(0.97 * usable))  # masking the found transits removes ~6%
+    assert len(find_periodic(periodic_star)) == 1 and len(calls) == 1
+
+
+def test_sparse_data_no_crash(mono_star):
+    t, good = mono_star.time, mono_star.good
+    few = replace(mono_star, good=good & (t < t[0] + 0.01))  # 8 cadences: no box can hold 10
+    short = replace(mono_star, good=good & (np.abs(t - T_MONO) < 0.6))  # 1.2 d: too short for a period grid
+    no_err = replace(mono_star, flat_err={w: np.full_like(e, np.nan) for w, e in mono_star.flat_err.items()})
+    assert search_star(few) == [] and search_star(no_err) == []
+    assert np.isnan(local_sigma(no_err, 1.0, T_MONO, 0.1))
+    assert find_periodic(short) == [] and all(c.kind == "mono" for c in search_star(short))
+    (duo,) = link_events(no_err, [_ev(1330.0, 1), _ev(1360.0, 2)])  # no usable cadences: nothing is ruled out
+    assert duo.kind == "duo" and len(duo.aliases) == int(30.0 / (2 * 0.2))
 
 
 def test_no_events_in_gaps(gap_star, monkeypatch):
