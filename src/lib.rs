@@ -8,6 +8,9 @@ mod kernels;
 /// Largest t0 grid accepted; a 5-year span at 2-min steps is ~1.3M.
 const MAX_T0: f64 = 1e8;
 
+/// Largest BLS phase grid accepted, in bins per period; the pipeline's is 40 d / (0.04 d / 10) = 10,000.
+const MAX_BINS: f64 = 1e6;
+
 fn require(ok: bool, msg: &str) -> PyResult<()> {
     if ok {
         Ok(())
@@ -68,9 +71,58 @@ fn single_box_search<'py>(
     Ok(d)
 }
 
+/// BLS periodogram, one value per period: astropy's `BoxLeastSquares(t, y, dy=ivar**-0.5).power(periods,
+/// durations, objective="likelihood", method="fast", oversample=oversample)`. t need not be sorted.
+#[pyfunction]
+fn bls<'py>(
+    py: Python<'py>,
+    t: PyReadonlyArray1<'py, f64>,
+    y: PyReadonlyArray1<'py, f64>,
+    ivar: PyReadonlyArray1<'py, f64>,
+    periods: PyReadonlyArray1<'py, f64>,
+    durations: PyReadonlyArray1<'py, f64>,
+    oversample: i64,
+) -> PyResult<Bound<'py, PyDict>> {
+    let [t, y, ivar, periods, durations] = [t, y, ivar, periods, durations].map(|x| x.as_array().to_vec());
+    require(!t.is_empty(), "t must not be empty")?;
+    require(y.len() == t.len() && ivar.len() == t.len(), "t, y and ivar must have the same length")?;
+    for (name, x) in [("t", &t), ("y", &y), ("ivar", &ivar)] {
+        require(x.iter().all(|v| v.is_finite()), &format!("{name} must be finite"))?;
+    }
+    require(ivar.iter().all(|&v| v > 0.0), "ivar must be positive")?;
+    for (name, x) in [("periods", &periods), ("durations", &durations)] {
+        let ok = !x.is_empty() && x.iter().all(|&v| v.is_finite() && v > 0.0);
+        require(ok, &format!("{name} must be non-empty, finite and positive"))?;
+    }
+    require(oversample >= 1, "oversample must be at least 1")?;
+    let min = |x: &[f64]| x.iter().copied().fold(f64::INFINITY, f64::min);
+    let max = |x: &[f64]| x.iter().copied().fold(f64::NEG_INFINITY, f64::max);
+    require(max(&durations) < min(&periods), "max(durations) must be less than min(periods), as in astropy")?;
+    require(
+        max(&periods) / (min(&durations) / oversample as f64) < MAX_BINS,
+        "phase grid over 1e6 bins: check periods, durations and oversample",
+    )?;
+
+    let out = py.detach(|| kernels::bls::periodogram(&t, &y, &ivar, &periods, &durations, oversample as usize));
+    let d = PyDict::new(py);
+    for (k, v) in [
+        ("power", out.power),
+        ("depth", out.depth),
+        ("depth_err", out.depth_err),
+        ("duration", out.duration),
+        ("transit_time", out.transit_time),
+        ("depth_snr", out.depth_snr),
+        ("log_likelihood", out.log_likelihood),
+    ] {
+        d.set_item(k, v.into_pyarray(py))?;
+    }
+    Ok(d)
+}
+
 #[pymodule]
 fn _core(m: &Bound<'_, PyModule>) -> PyResult<()> {
     m.add_function(wrap_pyfunction!(build_info, m)?)?;
     m.add_function(wrap_pyfunction!(single_box_search, m)?)?;
+    m.add_function(wrap_pyfunction!(bls, m)?)?;
     Ok(())
 }
