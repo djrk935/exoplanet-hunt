@@ -1,3 +1,5 @@
+import importlib
+
 import numpy as np
 import pytest
 
@@ -17,12 +19,12 @@ def test_time_roundtrip():
     assert gaia_to_bjd(2000.0) == 2457197.5
 
 
-@pytest.mark.parametrize("p,ok", [(0.0, False), (float("nan"), False), (None, False), (3.2, True), (-1, False)])
+@pytest.mark.parametrize("p,ok", [(0.0, False), (float("nan"), False), (None, False), (3.2, True), (-1, False), (np.float64(3.2), True), (np.float64("nan"), False), (np.float32(0.0), False)])
 def test_has_period(p, ok):
-    assert has_period(p) is ok
+    assert has_period(p) is ok  # a real bool, not numpy.bool_
 
 
-@pytest.mark.parametrize("x", ["TIC 150428135", "150428135", 150428135, 150428135.0])
+@pytest.mark.parametrize("x", ["TIC 150428135", "150428135", "150428135.0", " TIC 150428135.0 ", 150428135, 150428135.0])
 def test_parse_tic(x):
     assert parse_tic(x) == 150428135
 
@@ -37,3 +39,13 @@ def test_config_constants():
 
 def test_tmp_data_fixture(tmp_data):
     assert config.DATA_DIR == tmp_data
+
+
+def test_exo_data_resolved_absolute(monkeypatch):
+    monkeypatch.setenv("EXO_DATA", "rel/dir")
+    try:
+        importlib.reload(config)
+        assert config.DATA_DIR.is_absolute() and config.DATA_DIR.name == "dir"
+    finally:
+        monkeypatch.undo()
+        importlib.reload(config)

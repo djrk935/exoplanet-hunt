@@ -19,10 +19,11 @@ def gaia_to_bjd(t):
 
 
 def has_period(p) -> bool:
-    return p is not None and math.isfinite(p) and p > 0
+    return bool(p is not None and math.isfinite(p) and p > 0)
 
 
 def parse_tic(x) -> int:
     if isinstance(x, str):
         x = re.sub(r"^\s*TIC[\s_-]*", "", x, flags=re.I).strip()
-    return int(float(x)) if not isinstance(x, str) else int(x)
+        return int(re.sub(r"\.0*$", "", x))  # catalog CSVs write "150428135.0"
+    return int(x)

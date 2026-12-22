@@ -4,7 +4,7 @@ from pathlib import Path
 import numpy as np
 
 # Modules must read config.DATA_DIR at call time, never copy it.
-DATA_DIR = Path(os.environ.get("EXO_DATA", Path(__file__).resolve().parents[2] / "data"))
+DATA_DIR = Path(os.environ.get("EXO_DATA", Path(__file__).resolve().parents[2] / "data")).resolve()
 
 SEARCH_MASK = 29375
 VETTING_MASK = 21183

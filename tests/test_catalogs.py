@@ -1,0 +1,126 @@
+import shutil
+from datetime import date
+from pathlib import Path
+
+import numpy as np
+import pandas as pd
+import pytest
+from astropy.table import MaskedColumn, Table
+
+from exoplanets import catalogs
+
+FIX = Path(__file__).parent / "fixtures"
+DAY = "2026-01-01"
+
+
+@pytest.fixture
+def known(tmp_data):
+    d = tmp_data / "catalogs" / DAY
+    d.mkdir(parents=True)
+    for n, f in [("toi", "toi_small"), ("ctoi", "ctoi_small"), ("pscomppars", "pscomppars_small")]:
+        shutil.copy(FIX / f"{f}.csv", d / f"{n}.csv")
+    return catalogs.load_known(DAY)
+
+
+def test_period_zero_becomes_nan(known):
+    assert known.loc[known.name == "TOI-SINGLE", "period_d"].isna().all()
+
+
+def test_ctoi_blank_and_zero_period_become_nan(known):
+    c = known.query("source=='ctoi'")
+    assert c.period_d.isna().sum() == 2 and c.period_d.notna().sum() == 4
+
+
+def test_tic_int64(known):
+    assert known.tic.dtype == np.int64
+    assert 207778235 in set(known.tic)
+
+
+def test_columns_and_sources(known):
+    assert list(known.columns) == ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm", "disposition"]
+    assert set(known.source) == {"toi", "ctoi", "archive"}
+
+
+def test_archive_depth_percent_to_ppm(known):
+    assert known.loc[known.name == "Kepler-1711 b", "depth_ppm"].item() == pytest.approx(301.2)
+
+
+def test_dispositions_kept(known):
+    assert set(known.query("source=='toi'").disposition) >= {"CP", "KP", "PC", "FP", "FA"}
+
+
+def test_ctoi_disposition_falls_back_to_user(known):
+    assert known.loc[known.name == "17361.01", "disposition"].item() == "PC"
+
+
+def test_load_known_explicit_root(tmp_path):
+    d = tmp_path / "catalogs" / DAY
+    d.mkdir(parents=True)
+    shutil.copy(FIX / "toi_small.csv", d / "toi.csv")
+    shutil.copy(FIX / "ctoi_small.csv", d / "ctoi.csv")
+    shutil.copy(FIX / "pscomppars_small.csv", d / "pscomppars.csv")
+    assert len(catalogs.load_known(DAY, root=tmp_path)) == 8 + 6 + 3
+
+
+def test_fetch_catalogs_skips_existing(tmp_data, monkeypatch):
+    d = tmp_data / "catalogs" / DAY
+    d.mkdir(parents=True)
+    (d / "toi.csv").write_text("keep")
+    calls = []
+    monkeypatch.setattr(catalogs, "_download", lambda url, dest: (calls.append(url), dest.write_text("x")))
+    assert catalogs.fetch_catalogs(DAY) == d
+    assert len(calls) == 2 and (d / "toi.csv").read_text() == "keep"
+
+
+def _tic_table(rad):
+    return Table({
+        "ID": ["1", "2"],
+        "rad": MaskedColumn([rad, 1.5], mask=[rad is None, False]),
+        "mass": [0.9, 1.1], "rho": [1.2, 0.8], "Teff": [5600.0, 6000.0],
+        "Tmag": [10.0, 11.0], "contratio": [0.0, 0.01],
+        "lumclass": MaskedColumn(["DWARF", "DWARF"], mask=[False, False]),
+    })
+
+
+def test_missing_stellar_params_are_nan(tmp_data, monkeypatch):
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", lambda **kw: _tic_table(None))
+    df = catalogs.fetch_tic_params([1, 2])
+    assert list(df.columns) == ["tic", "rad", "mass", "rho", "teff", "tmag", "contratio", "lumclass"]
+    assert df.tic.dtype == np.int64
+    assert np.isnan(df.set_index("tic").loc[1, "rad"]) and df.set_index("tic").loc[2, "rad"] == 1.5
+
+
+def test_tic_params_cached(tmp_data, monkeypatch):
+    seen = []
+
+    def q(**kw):
+        seen.append(list(kw["ID"]))
+        return _tic_table(1.0)
+
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", q)
+    catalogs.fetch_tic_params([1, 2])
+    df = catalogs.fetch_tic_params([2, 1])
+    assert len(seen) == 1 and set(df.tic) == {1, 2}
+    assert (tmp_data / "catalogs" / "tic_params.parquet").exists()
+
+
+def test_fetch_tces_parses_bulk_csvs(tmp_data, monkeypatch):
+    page = '<a href="/x/a_dvr-tcestats.csv">a</a><a href="/x/other.csv">o</a>'
+    body = "#c\n#d\ntceid,ticid,tce_period,tce_time0bt,tce_duration,tce_depth\n1,594723,2.05,4319.2,2.85,17038.2\n"
+
+    def dl(url, dest):
+        dest.parent.mkdir(parents=True, exist_ok=True)
+        dest.write_text(page if url.endswith(".html") else body)
+
+    monkeypatch.setattr(catalogs, "_download", dl)
+    df = catalogs.fetch_tces(DAY)
+    row = df.iloc[0]
+    assert len(df) == 1 and row.tic == 594723 and row.epoch_bjd == pytest.approx(2461319.2)
+    assert (row.period_d, row.duration_h, row.source_file) == (2.05, 2.85, "a_dvr-tcestats.csv")
+
+
+@pytest.mark.network
+def test_live_catalog_sizes(tmp_data):
+    today = date.today().isoformat()
+    catalogs.fetch_catalogs(today)
+    assert len(catalogs.load_known(today)) > 15000
