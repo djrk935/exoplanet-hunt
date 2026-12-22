@@ -29,12 +29,15 @@ def test_scattered_light_excluded_from_search(tmp_path):
     q[100:200] = 4096
     q[300] = 32
     flux = noisy_flux(t)
-    flux[100:200] = np.nan  # as in recent sectors
+    flux[100:150] = np.nan  # as in recent sectors; 150:200 keep finite PDCSAP so only the quality mask can reject them
     p = write_sector_fits(tmp_path / "a.fits", 1, t, flux, quality=q)
     star = build_star(1, [read_sector(p)])
     assert (star.quality & 4096 != 0).sum() == 100
     assert not star.good[star.quality & 4096 != 0].any()
     assert not star.good[300]
+    assert not star.good[150:200].any()
+    for w in star.flat:
+        assert np.isnan(star.flat[w][150:200]).all()
     assert np.isnan(star.flat[1.0][~star.good]).all()
     assert star.good.sum() == t.size - 101
 
@@ -104,6 +107,7 @@ def test_flat_err_scaled_by_trend(tmp_path):
     assert np.isnan(star.flat_err[1.0][~g]).all()
 
 
+# High-SNR guard: covers the regime where the dip is many noise-widths deep.
 def test_long_transit_survives_widest_window(tmp_path):
     t = make_time(1400.0)
     t0, dur, depth = 1405.0, 1.0, 1000e-6  # 24 h, 1000 ppm
@@ -116,6 +120,38 @@ def test_long_transit_survives_widest_window(tmp_path):
     retained = (1 - np.nanmedian(f[mask])) / depth
     print(f"depth retention at w=3.5: {retained:.3f}")
     assert 1 - np.nanmedian(f[mask]) > 0.8 * depth
+
+
+def test_long_transit_retention_at_typical_noise(tmp_path):
+    """Same 24 h, 1000 ppm box at w=3.5 with 300 ppm white noise: biweight only partly rejects the dip.
+
+    Measured retention is about 0.77-0.83 here; the no-rejection limit is 1 - T/w = 1 - 1/3.5 = 0.714.
+    Vetting re-measures depth with the transit masked, so this loss only affects search sensitivity.
+    """
+    t = make_time(1400.0)
+    t0, dur, depth = 1405.0, 1.0, 1000e-6
+    p = write_sector_fits(tmp_path / "a.fits", 1, t, noisy_flux(t, rel_noise=3e-4, seed=1) * box(t, t0, dur, depth))
+    star = build_star(1, [read_sector(p)])
+    mask = (np.abs(star.time - t0) <= dur / 2) & star.good
+    assert (1 - np.nanmedian(star.flat[3.5][mask])) / depth >= 0.70
+
+
+@pytest.mark.network
+def test_real_spoc_file(tmp_data):
+    from exoplanets.fetch import download, s3_url
+
+    name = "tess2018206045859-s0001-0000000150428135-0120-s_lc.fits"
+    (path,) = download([s3_url(150428135, 1, name)])
+    s = read_sector(path)
+    assert s.sector == 1
+    assert 0 < s.crowdsap <= 1 and 0 < s.flfrcsap <= 1
+    assert s.time.dtype == np.float64
+    star = build_star(150428135, [s])
+    assert np.all(np.diff(star.time) > 0)
+    assert star.good.mean() > 0.5
+    for w, f in star.flat.items():
+        assert np.isfinite(f[star.good]).all()
+        assert abs(np.median(f[star.good]) - 1) < 1e-3
 
 
 def test_window_length_passed(tmp_path, monkeypatch):
