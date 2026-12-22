@@ -1,0 +1,18 @@
+[project]
+name = "exoplanets"
+version = "0.1.0"
+requires-python = ">=3.12"
+dependencies = [
+    "astroquery>=0.4.12",
+    "lightkurve>=2.6.0",
+    "matplotlib>=3.11.2",
+    "pandas>=2.3.3",
+    "pytest>=9.2.0",
+    "transitleastsquares>=2.3.0",
+    "wotan>=2.1.2",
+]
+
+[dependency-groups]
+dev = [
+    "maturin>=1.17.0",
+]

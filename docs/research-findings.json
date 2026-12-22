@@ -1,0 +1,1057 @@
+[
+ {
+  "claim": "The gap we are targeting is real and documented. SPOC TPS makes a TCE only with MES > 7.1 sigma, a pass on its transit-consistency tests, and at least 2 transits (Kepler needed 3). QLP runs BLS over periods from 0.1 d to half the longest baseline and needs signal-to-pink-noise SNR > 9 and BLS peak significance > 9. Neither pipeline is built to find single transits.",
+  "source": "Guerrero et al. 2021, ApJS 254, 39 (arXiv:2103.12538), Sec. 5.1 incl. footnote 12, Sec. 5.2.1, Sec. 8.4 (CTOIs), Sec. 10.6 (Single Transits)",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Single transits sometimes reach the TOI catalog by accident: the pipeline folds one real event onto a noise feature or a data gap. Those TOIs are released with the period removed (Period = 0) and updated if another transit turns up later. ExoFOP says a CTOI should only be reported if no TOI already has the same period. The TPS statistic is a single-event statistic (SES) computed over time for each trial duration, then folded over trial periods into the MES.",
+  "design_implication": "Search for (a) single transits in any sector and (b) pairs of transits in different sectors or years. Before showing a candidate on the review page, match it by TIC ID and transit epoch against ExoFOP TOIs, including the Period = 0 ones, and against existing CTOIs.",
+  "topic": "search",
+  "id": 0,
+  "verdict": {
+   "id": 0,
+   "status": "confirmed",
+   "source": "Guerrero et al. 2021 (https://ar5iv.labs.arxiv.org/html/2103.12538): Sec 5.1/5.1.1 MES>7.1, >=2 transits, fn12 Kepler needed 3; Sec 5.2.1 QLP BLS 0.1 d to half longest baseline, pink-noise SNR>9 and BLS peak significance>9; Sec 8.1 single transits released 'with the orbital period parameter removed'; Sec 8.4 'CTOIs should only be reported if there is no TOI with the same period'.",
+   "correction": "Only the citation needs fixing. The single-transit text is in Sec 8.1, with a cross-reference to 10.6. The CTOI rule is in Sec 8.4. The paper says the period is 'removed'; whether the CSV shows that as 0 or blank was not checked."
+  }
+ },
+ {
+  "claim": "wotan biweight window rule: a window of about 3x T14 gave the highest minimum SDE. In white noise, w/T14 >= 2.2 keeps at least 98% of the transit's flux integral. One fixed short window for all stars loses planets.",
+  "source": "Hippke et al. 2019, AJ 158, 143 (arXiv:1906.00966), Sec. 4.5, Fig. 8, Fig. 11, Eq. 8; wotan source .venv/lib/python3.12/site-packages/wotan/flatten.py lines 202-248 and t14.py",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "On the 100 lowest-SNR Kepler planets, w = 3 T14 recovered all of them. A fixed w = 1.65 d (2.5x the longest T14) recovered only 87%. Installed wotan 2.1.2 defaults: method='biweight', cval=5. If window_length is None it silently becomes 2 days. break_tolerance defaults to window_length/2, edge_cutoff=0, and mask= works for every method except savgol and medfilt. wotan.t14(R_s, M_s, P, small_planet) gives the maximum duration. Sun-like star: about 13-16 h at P=365 d and 18-22 h at P=1000 d. R=2.0, M=1.2 subgiant: 24-27 h at P=365 d. So a long-period single transit needs w of about 2.0-3.4 d, and that window leaves stellar variability in place.",
+  "design_implication": "Always pass window_length explicitly; never rely on the default. Detrend at several windows, e.g. 0.5, 1.0 and 2.5 d (and 3.5 d for evolved hosts). For each window, only search durations <= w/3. Pass known transits through mask= when re-detrending around a candidate.",
+  "topic": "search",
+  "id": 1,
+  "verdict": {
+   "id": 1,
+   "status": "confirmed",
+   "source": "Hippke et al. 2019 (https://ar5iv.labs.arxiv.org/html/1906.00966) Sec 4.6, Fig 8 ('w/T14>~2.2 ... >~98% of the flux integral'), Fig 11 (3xT14 recovers all 100 lowest-SNR planets; fixed 1.65 d gives 87%), Eq 8; wotan/flatten.py:35-55 and 202-248 (cval=5 biweight; window_length None->2; break_tolerance=w/2; edge_cutoff=0); flatten.py:127-131 mask docstring (savgol/medfilt ignore mask); wotan.t14 run locally: Sun P=365 13.0-15.6 h, P=1000 18.1-21.8 h, R=2/M=1.2 P=365 24.4-26.9 h",
+   "correction": "The section is 4.6, not 4.5. Every number checked out."
+  }
+ },
+ {
+  "claim": "Sector edges and gaps matter much more for single transits than for periodic ones. Hippke 2019 found that dropping half a window at each edge was best, but only by about 0.1 in SDE. Mono-transit pipelines instead split the data at gaps and weight down detections near edges.",
+  "source": "Hippke et al. 2019 (arXiv:1906.00966) Sec. 2.11 and 4.4; Foreman-Mackey et al. 2016, AJ 152, 206 (arXiv:1607.08237) Sec. 2.1; Hawthorn et al. 2024, MNRAS 528, 1841 (arXiv:2310.17268) Sec. 3; lightkurve/utils.py TessQualityFlags (lines 222-263)",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Wrapping the data was the worst edge treatment, and mirroring or constant padding were acceptable. With w = 2.5 d, dropping 0.5w at both edges of each orbit and gap would remove roughly 15-20% of a sector. Foreman-Mackey 2016 tapers the detection signal near large gaps with a logistic function one transit duration wide. Hawthorn 2024 drops QUALITY > 0, splits segments at gaps > 2.4 h, normalises each segment, and detrends with an iterative Savitzky-Golay filter (48 h window, 5 iterations, 3-sigma clipping). Events longer than about 2.3 d get absorbed into the trend. lightkurve's 'default' bitmask is 1|2|4|8|16|32|128|512|16384 = 17087. It does not include Straylight 2048, Straylight2 4096 or PlanetSearchExclude 8192.",
+  "design_implication": "Use quality_bitmask='default' and also drop 8192 (cadences SPOC excludes from its planet search). Store each event's distance to the nearest gap or edge and its distance to the nearest momentum dump (bit 32). Down-weight the detection score within 0.5w of a gap, and fit those events locally instead of trusting the global trend. Show the gap distances on the review page.",
+  "topic": "search",
+  "id": 2,
+  "verdict": {
+   "id": 2,
+   "status": "confirmed",
+   "source": "Hippke 2019 Sec 4.4 (discarding about half a window at edges was best by about 0.1 SDE; wrapping was worst; mirror and padding acceptable); Foreman-Mackey 2016 Sec 2.1 (logistic taper one transit duration wide near gaps, https://ar5iv.labs.arxiv.org/html/1607.08237); Hawthorn 2024 Sec 3.1 (https://arxiv.org/html/2310.17268: QUALITY>0 dropped, splits at gaps >2.4 h, iterative Savitzky-Golay with 5 iterations, 3 sigma, 48 h; events wider than about 2.3 d not recovered); lightkurve/utils.py:244-247 DEFAULT_BITMASK=17087 (excludes 2048, 4096, 8192)"
+  }
+ },
+ {
+  "claim": "TLS against BLS: at the same 1% false-positive threshold (SDE = 7), TLS recovered 93.1% of injected Earth-like transits and BLS 75.7% (white noise). The installed TLS 2.3.0 uses an approximate backend by default.",
+  "source": "Hippke & Heller 2019, A&A 623, A39 (arXiv:1901.02015), abstract and Fig. 6; .venv/.../transitleastsquares/tls_constants.py; .venv/.../transitleastsquares/backends/__init__.py lines 134-140; astropy/timeseries/periodograms/bls/core.py lines 112-306",
+  "confidence": "high",
+  "impact": "useful",
+  "detail": "TLS 2.3.0 (dated 12 Nov 2026) defaults: OVERSAMPLING_FACTOR=3, DURATION_GRID_STEP=1.1, N_TRANSITS_MIN=2, TRANSIT_DEPTH_MIN=10 ppm, FRACTIONAL_TRANSIT_DURATION_MAX=0.12, T0_FIT_MARGIN=0.01, SDE_DETREND='median'. DEFAULT_BACKEND='fused-pl' approximates templates as piecewise linear (within 2% of depth) and uses coarse-to-fine phase grids. 'fused' is exact and 'numba' is the original TLS 1.33 code. In astropy BoxLeastSquares, objective defaults to 'likelihood' (the other option is 'snr'), and method='slow' is a brute-force reference for the Cython 'fast' method.",
+  "design_implication": "For the Rust-vs-Python verification, compare against TLS backend='numba' or 'fused' and astropy BLS method='slow', not the approximate defaults. Use TLS-style limb-darkened templates in the periodic search: TLS showed the sensitivity gain over boxes at fixed false-positive rate.",
+  "topic": "search",
+  "id": 3,
+  "verdict": {
+   "id": 3,
+   "status": "confirmed",
+   "source": "Hippke & Heller 2019 text (93.1% TLS vs 75.7% BLS at 1% FPR, SDE about 7, 110 ppm white noise, Earth-sized planets; https://arxiv.org/abs/1901.02015); tls_constants.py (OVERSAMPLING_FACTOR=3, DURATION_GRID_STEP=1.1, N_TRANSITS_MIN=2, TRANSIT_DEPTH_MIN=10 ppm, FRACTIONAL_TRANSIT_DURATION_MAX=0.12, T0_FIT_MARGIN=0.01, SDE_DETREND='median', DEFAULT_BACKEND='fused-pl', where piecewise-linear templates deviate at most 2% of depth and phases are searched coarse then refined; 'fused' is exact; 'numba' is TLS 1.33); version.py TLS_DATE='12 Nov 2026'; astropy bls/core.py:297-312 (objective defaults to 'likelihood', also 'snr'; method 'fast' or 'slow')"
+  }
+ },
+ {
+  "claim": "Measured runtimes on this M1 Pro (synthetic white noise, 2-min cadence, 1-d mid-sector gap). 1 sector (19,008 points): TLS 1.0 s with 8 threads. 10 contiguous sectors (190,087 points, 274-d baseline): TLS 16.3 s, astropy BLS 26.0 s on the same grid. astropy autoperiod would have generated 3.7 million periods.",
+  "source": "Local benchmark via `uv run python -I` with a scratch script (TLS 2.3.0, wotan 2.1.2, astropy 8.0.3); grid sizes from transitleastsquares.grid.period_grid",
+  "confidence": "high",
+  "impact": "useful",
+  "detail": "1 sector: TLS ran 2,502 periods in 1.0 s (7.5 s on the first call, including numba JIT). wotan biweight with w = 0.75 d took under 0.1 s after a first-call JIT of about 9 s. astropy BLS with 7 durations took 0.2 s on the same grid. 10 sectors: TLS ran 32,307 periods in 16.3 s, found P = 9.099 d with SDE 52.7, and counted 30 distinct transits. astropy BLS (7 durations, objective='snr') took 26.0 s on the same grid. autoperiod(frequency_factor=1, minimum_n_transit=2) gives 3,746,951 periods, 116x the TLS grid. Ofir/TLS grid size (P_min 0.5 d, oversampling 3) grows linearly with baseline: 2,502 / 32,307 / 125,996 / 258,178 periods for 27.4 / 274 / 1000 / 2000-d spans. A 37-sector CVZ star (about 680k points over about 2000 d) is therefore about 8x the period count and 3.6x the points of the 10-sector case: minutes per star in TLS.",
+  "design_implication": "Use the Ofir grid (transitleastsquares.grid.period_grid), never autoperiod with frequency_factor=1, on multi-year baselines. The Rust hot loop matters mainly for long-baseline CVZ stars and for injection-recovery, which needs thousands of searches. Warm the numba JIT once per process.",
+  "topic": "search",
+  "id": 4,
+  "verdict": {
+   "id": 4,
+   "status": "confirmed",
+   "source": "Reproduced with transitleastsquares.grid.period_grid(R=M=1, P_min 0.5, oversampling 3): 2,502 / 32,307 / 125,996 / 258,178 periods for 27.4 / 274 / 1000 / 2000-d spans. astropy autoperiod(durations 0.04-0.25 d, minimum_n_transit=2) on a 274-d 2-min grid gives 3,746,913 periods (claim: 3,746,951; the gap comes from the exact baseline).",
+   "correction": "The grid counts reproduce. I did not re-run the TLS and BLS wall-clock timings. The machine currently has a load average of 11-14 on 8 cores, so expect large run-to-run variation."
+  }
+ },
+ {
+  "claim": "The TLS false-alarm table comes from white-noise simulations. SDE 7 gives FAP 0.94%, SDE 8 gives 0.14%, SDE 9 gives 0.016%, and the table floors at 8e-5 for SDE >= 10. Published SDE thresholds range from 6 to 10. These FAPs are optimistic for real TESS systematics.",
+  "source": ".venv/.../transitleastsquares/fap.csv via stats.FAP() (verified with uv run); Hippke & Heller 2019 Sec. 2.2 (thresholds 6-10 from Dressing & Charbonneau 2015, Livingston 2018, Siverd 2012, Wells 2018); Thompson et al. 2018, ApJS 235, 38 (arXiv:1710.06758)",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Kepler DR25 measured reliability with inverted light curves (flux flipped, so real dips become bumps) and scrambled light curves. Neither can contain a real transit, so every detection in them is a false alarm that shares the statistics of the dominant instrumental false alarms.",
+  "design_implication": "Treat the TLS FAP as a ranking score, not a probability. Set the SDE and SNR thresholds using the blind test's ~50 no-planet stars plus inverted copies of every light curve searched. Pick the threshold that gives an accepted false-alarm count per star, and report reliability from the inverted runs.",
+  "topic": "search",
+  "id": 5,
+  "verdict": {
+   "id": 5,
+   "status": "confirmed",
+   "source": "stats.FAP() run locally: SDE 6=5.70%, 7=0.944%, 8=0.136%, 9=0.0160%, 10=8.0e-5 (floor). Hippke & Heller 2019 Sec 2.2 thresholds: SDE>6 (Dressing & Charbonneau 2015), 6.5 (Livingston 2018), 7 (Siverd 2012), up to 10 (Wells 2018). Thompson et al. 2018 DR25 used inverted and scrambled light curves.",
+   "correction": "Small refinement: the 8.0e-5 floor starts at SDE above about 9.04 (next table entry 9.1), not only at 10."
+  }
+ },
+ {
+  "claim": "The `snr` TLS reports assumes white noise, std(out-of-transit) x sqrt(N_in-transit), so correlated noise inflates it. A red-noise-aware SNR has to measure the noise at the transit-duration timescale (Pont et al. 2006).",
+  "source": ".venv/.../transitleastsquares/main.py lines 343-375 and stats.py lines 160-167 and 730-780; Pont, Zucker & Queloz 2006, MNRAS 373, 231 (arXiv:astro-ph/0608597) Eqs. 6-9; QLP uses signal-to-pink-noise per Hartman & Bakos 2016 (Guerrero 2021 Sec. 5.2.1)",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Pont: V(n) = sigma_w^2/n + sigma_r^2, and S_r^2 = d^2 n^2 / sum_k n_k^2 V(n_k), with sigma_r around 3 mmag in OGLE. TLS 2.3 already returns snr_per_transit and snr_pink_per_transit. Its pink_noise() is the mean standard deviation of the mean in sliding windows whose width is the mean in-transit point count, computed on data with transits masked at 2x the duration. TIaRA takes noise from the SPOC FITS header CDPP2_0 (2-hour CDPP).",
+  "design_implication": "Make the primary statistic SNR_D = depth / sigma_D. sigma_D = 1.4826 x MAD of the duration-D running mean of out-of-transit residuals, measured locally (for example within +/- 3 d of the event) and globally; use the larger. Require snr_pink_per_transit, not `snr`, to pass, and require every individual transit to pass (no single dominant event).",
+  "topic": "search",
+  "id": 6,
+  "verdict": {
+   "id": 6,
+   "status": "confirmed",
+   "source": "transitleastsquares/main.py:367-375 snr=((1-depth_mean)/std(flux_ootr))*sqrt(N_in), with out-of-transit defined by a 2x-duration mask; stats.py:160-167 pink_noise ('Mean standard deviation of the mean in sliding windows'), stats.py:730-780 snr_stats (width=int(mean(per_transit_count))); Pont et al. 2006 text: V(n)=sigma_w^2/n+sigma_r^2, sigma_r mean 3.6 mmag (2001/2) and 3.1 mmag (2002/3) for OGLE; TIaRA Sec 2.3/3.4 sigma=CDPP2_0",
+   "correction": "The exact formula is snr = depth / std(out-of-transit) x sqrt(N_in). The claim's wording 'std x sqrt(N)' drops the depth."
+  }
+ },
+ {
+  "claim": "Published single-transit searches use a non-periodic box or template matched filter, then a model comparison or human vetting. Raw triggers are overwhelmingly false positives: in Hawthorn 2024, 9,718 automated duo candidates became 85 final candidates (0.9%).",
+  "source": "Foreman-Mackey et al. 2016, AJ 152, 206 (arXiv:1607.08237) Sec. 2.1-2.2; Hawthorn et al. 2024, MNRAS 528, 1841 (arXiv:2310.17268); Eisner et al. 2021, MNRAS 501, 4669 (arXiv:2011.13944) Sec. 5 and 7",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Foreman-Mackey 2016 (Kepler): a 2-d half-width running median, then the SNR of a 0.6-d box at every t0. Peaks more than 25x the robust running background of that SNR series become candidates (about 1% of stars), keeping the top 3 events per star. Each is then scored by BIC on a chunk of at most 500 cadences (about 10 d), using a GP (Matern-3/2) plus one of five mean models: transit, variability, outlier, step, box. The event survives only if the transit model wins and b < 1 - Rp/R*. The box model alone vetoed about half the events. Hawthorn 2024 (monofind, SPOC FFI): 1,422,473 stars gave 9,718 candidates and 736 after eyeballing. Rejections were 170 asteroids (checked against SAP_BKG), 384 EBs, 58 blended EBs and 39 systematics, leaving 85. SNR was computed afterwards with Kipping's double-box formula; totals were 10-70. Planet Hunters TESS (Eisner 2021, by eye): 73 of 90 candidates were single transits. It recovered 85% of TOIs larger than 4 Re and 51% of 3-4 Re ones. Reviewed rejects were about 40% EBs, 25% systematics and 15% background events.",
+  "design_implication": "After the trigger, add an automated Foreman-Mackey-style BIC/GP model comparison (transit vs step vs box vs outlier vs variability), a SAP_BKG asteroid/scattered-light check, and a momentum-dump proximity check before anything reaches the user. Budget for under 1% of raw triggers surviving.",
+  "topic": "search",
+  "id": 7,
+  "verdict": {
+   "id": 7,
+   "status": "confirmed",
+   "source": "Foreman-Mackey 2016 Sec 2.1-2.2 (2-d half-width median; 0.6-d top hat; >25x robust running background; about 1% of targets; top 3 events; <=500 cadences about 10 d; Matern-3/2 GP; transit/variability/outlier/step/box models with BIC; box model vetoed about half; b>1-Rp/R* rejected); Hawthorn 2024 (1,422,473 TIC; 9,718 to 736 to 85; 170 asteroids, 384 EB, 58 blended EB, 39 systematics; SNR mostly 10-70); Eisner 2021 abstract and text (90 candidates, 73 single; 85% >4 Re, 51% 3-4 Re; about 40% EB, 25% systematics, 15% background)",
+   "correction": "Hawthorn's SNR is Eq 2, SNR=(1/C)(delta/sigma)sqrt(T_dur) per event, with the two events added in quadrature. The fetched text does not support the 'Kipping double-box' attribution."
+  }
+ },
+ {
+  "claim": "TPS, CETRA and TLS 2.3's GP search all use the same efficient structure: compute single events once on a (t0, duration) grid, then fold them over periods. One pass can serve the single, duo and periodic searches.",
+  "source": "Guerrero 2021 Sec. 5.1 (SES to MES); Smith et al. 2025, MNRAS 539, 297 (arXiv:2503.20875); .venv/.../transitleastsquares/gp/events.py lines 1-13 and gp/api.py lines 111-260",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "CETRA's linear stage uses a t0 step of 1% of the shortest duration, depth as the inverse-variance-weighted mean, and a likelihood ratio from in-window points only. It expects the input to be detrended already. Mono-transit-only searches of multi-year high-cadence light curves run in under 1 s. At 800 ppm/hr noise, CETRA recovered 16.5% against TLS's 13.6% (+21%). TLS 2.3's events.py: delta chi2 = (s'C^-1 y)^2 / (s'C^-1 s), and multiple events are sums of single events along T0 + nP. gp.search has grid_transits_min, segment_gap and a t0_step default of cadence/4.",
+  "design_implication": "Rust core: for each (t0 on a grid of about 0.01-0.1 D, duration D in a log grid with step 1.1), accumulate a = sum(w s y) and b = sum(w s^2), with w = 1/sigma^2. Then SNR_single = a/sqrt(b) and depth = a/b. Mono candidates are local maxima of SNR_single. Duo candidates are pairs with SNR = (a_i + a_j)/sqrt(b_i + b_j) and consistent depths and durations. Periodic candidates fold a and b along T0 + nP. Unit-test each stage against astropy BLS method='slow' and TLS backend='numba'.",
+  "topic": "search",
+  "id": 8,
+  "verdict": {
+   "id": 8,
+   "status": "confirmed",
+   "source": "Smith et al. 2025 CETRA (https://arxiv.org/html/2503.20875v1): t0 step 'default is 1 per cent of the minimum duration'; inverse-variance-weighted depth; in-window points only; 'assumes ... already been detrended'; monotransit search 'under a second'; 800 ppm/hr 3,290/20,000 (16.5%) vs TLS 2,713 (13.6%), +21.3%. TLS gp/events.py:1-13 (delta chi2=(s'C^-1 y)^2/(s'C^-1 s), multiple events summed along T0+nP); gp/api.py:111-138 (grid_transits_min, segment_gap, t0_step default cadence/4)"
+  }
+ },
+ {
+  "claim": "Period grids and aliases for duo transits: by default, periodic searches cannot reach the true period of a wide duo. Gappy multi-year data also creates long-period peaks driven by a single event.",
+  "source": ".venv/.../transitleastsquares/grid.py period_grid (f_min = n_transits_min/time_span) and main.py lines 386-392; astropy bls/core.py autoperiod lines 197-201; Hawthorn et al. 2024 Sec. 3 (alias set); Guerrero 2021 Sec. 8",
+  "confidence": "high",
+  "impact": "critical",
+  "detail": "Classic TLS has P_max = span/n_transits_min, which is span/2 by default. Verified: span 2000 d gives P_max 1000 d with n=2 and 2000 d with n=1. So for a duo with separation dT > span/2, the alias P = dT is never searched. astropy autoperiod uses P_max = baseline/(minimum_n_transit - 1), and the default minimum_n_transit is 3. TLS only warns when 33% or more of the predicted transits have no data ('true period may be twice'). Hawthorn: the allowed periods are P_n = dT/n, n = 1..n_max. With one sector per cycle, n_max is typically limited to periods around 20 d. Periods whose predicted transits fall on observed data with no dip are ruled out.",
+  "design_implication": "Search for duos by pairing single events, not with a periodic grid. Enumerate P_n = dT/n and drop every alias whose predicted transit falls on good data without a dip, using a per-epoch SNR at the expected depth. Send periodic-search peaks with distinct_transit_count <= 2 to the duo logic and require each transit to reach SNR >= 7 on its own.",
+  "topic": "search",
+  "id": 9,
+  "verdict": {
+   "id": 9,
+   "status": "confirmed",
+   "source": "period_grid run locally: span 2000 d gives P_max 1000.0 (n=2) and 2000.0 (n=1); astropy bls/core.py:111-117 (minimum_n_transit=3 default) and 195-201 (maximum_period=baseline/(minimum_n_transit-1)); TLS main.py:386-392 warns when empty/transit_count>=0.33 ('true period may be twice'); Hawthorn 2024 Sec 3.2 Eq 1 P_n=dT/n, P_nmax 'typically in the region of 20 days'"
+  }
+ },
+ {
+  "claim": "Detrending with several windows, or a GP, beats a single detrending window. In a 2026 PLATO comparison, CETRA with 4 Huber-spline windows (61.3%) and umbra with 2 windows (61.7%) matched GP-based nuance (61.2%).",
+  "source": "Talens et al. 2026, arXiv:2609.15493 (abstract); wotan flatten.py method list ('hspline', 'biweight'); TLS 2.3 gp.search docstring (.venv/.../transitleastsquares/gp/api.py)",
+  "confidence": "medium",
+  "impact": "useful",
+  "detail": "Simulated 2-year PLATO light curves with 0.5-2.0 Re planets. The Huber spline was the best filter. nuance was the best single method, especially for hot, fast-rotating stars, but is expensive. The abstract gives no false-positive rates or specific window lengths. TLS 2.3 includes gp.search(t, y, dy, baseline='rotation' or 'spline', segment_gap=...), which marginalises a GP baseline inside the search with no detrending window.",
+  "design_implication": "Run the Rust search on 3 wotan detrendings (hspline or biweight at about 0.5 / 1.0 / 2.5 d) and take the best SNR per event. Use TLS gp.search as a slower independent cross-check on surviving long-duration candidates, not as the main engine.",
+  "topic": "search",
+  "id": 10,
+  "verdict": {
+   "id": 10,
+   "status": "confirmed",
+   "source": "Talens et al. 2026, A&A 715, A87 (https://arxiv.org/abs/2609.15493): nuance 61.2% (SHO GP), CETRA 61.3% with 4 Huber-spline windows, umbra 61.7% with 2; Huber spline recommended; 2-yr PLATO sims, 0.5-2.0 Re. TLS gp/api.py search(baseline='rotation' or 'spline', segment_gap=...); wotan flatten.py has 'hspline'"
+  }
+ },
+ {
+  "claim": "Injection-recovery measures completeness. Inject transits into the real undetrended PDCSAP data and run the full pipeline. TIaRA predicts about 215 monotransits and 113 biennial duotransits in TESS Year 1 + Year 3 SPOC FFI data.",
+  "source": "Hippke & Heller 2019 Sec. 3.2 (recovered = within 1% of injected period); Foreman-Mackey 2016 Sec. 5 (injection into real light curves); Rodel et al. 2024, MNRAS (arXiv:2402.07800) Sec. 2.4; .venv/.../transitleastsquares/transit_model.py light_curve()",
+  "confidence": "medium",
+  "impact": "critical",
+  "detail": "TIaRA's SNR is delta/(1+C) x sqrt(N_eff dT)/sigma, with sigma = CDPP2_0. It applies SNR >= 20 to match monotransit searches and SNR >= 7.3 to match older yield studies; later work found 7.3 too permissive for single transits. It predicts 403 detections beyond 25 d, about 3x the TOI count. Verified injection API: transitleastsquares.transit_model.light_curve(t, t0, per, rp, a, inc, ecc, w, u, limb_dark). With P = 200 d, a = 150 and rp = 0.05 it gives a 10.3 h transit about 3,000 ppm deep. batman is not installed. The single-transit match rule below is a design choice, not taken from a paper.",
+  "design_implication": "Per star class: about 1,000-3,000 injections. Draw P log-uniform over 20-1000 d, t0 uniform over the observed baseline (skip epochs with no data), Rp/R* set for expected SNR 5-40, and b uniform over 0-0.9. Use TLS default limb darkening u = [0.4804, 0.1867] or TIC/Claret values. Recovered: single if |t0_rec - t0_inj| < 0.5 T14; periodic if P is within 1% of P_inj or a 2:1 / 1:2 alias. Report the expected SNR at 50% and 90% completeness.",
+  "topic": "search",
+  "id": 11,
+  "verdict": {
+   "id": 11,
+   "status": "corrected",
+   "source": "Rodel et al. 2024 (https://arxiv.org/abs/2402.07800, HTML Sec 2.3, 2.4, 3.5, 5.7): 215 (+37/-23) monotransits, 113 (+22/-13) duotransits, 403 beyond 25 d, about 3x TOIs; SNR Eq 6 = delta/(1+C) x sqrt(N_eff dT)/sigma with sigma=CDPP2_0. Local run of transit_model.light_curve(t,0,200,0.05,150,90,0,90,[0.4804,0.1867],'quadratic'). Foreman-Mackey 2016 Sec 5 injects into real PDC light curves. batman not installed (find_spec is None).",
+   "correction": "light_curve with P=200, a=150, rp=0.05, inc=90 gives T14=10.7 h (analytic 10.69 h) and 3,090 ppm, not 10.3 h. The SNR definition is in Sec 2.3, not 2.4. TIaRA's main detection criterion is a Kepler-derived gamma-function probability; 7.3 and 20 are comparison thresholds. The paper itself (Sec 5.7) suggests SNR>=20 for monotransits; 'later work found 7.3 too permissive' is not supported."
+  }
+ },
+ {
+  "claim": "Recommended pipeline, with parameters.",
+  "source": "Synthesis of the sources above: Guerrero 2021; Hippke 2019 (wotan); Hippke & Heller 2019 (TLS); Foreman-Mackey 2016; Hawthorn 2024; Smith 2025 (CETRA); Pont 2006; Thompson 2018; installed TLS 2.3.0, wotan 2.1.2 and lightkurve 2.6.0 source",
+  "confidence": "medium",
+  "impact": "critical",
+  "detail": "(1) Data: SPOC 120 s PDCSAP; quality_bitmask='default' plus bit 8192; drop NaNs; normalise per sector. (2) Segments: split at gaps > 0.5 d (keeps orbits separate); record edge and momentum-dump (bit 32) distances. (3) Detrend: wotan biweight (or hspline) with w in {0.5, 1.0, 2.5} d, break_tolerance = w/2, edge_cutoff = 0, keeping the trend. (4) Noise: sigma_D = 1.4826 x MAD of the D-binned residuals, both global and local within +/- 3 d. (5) Rust single events: durations from 0.04 d to min(w/3, T14,max(P = 1000 d, R*, M*)) in steps of 1.1; t0 step = max(2 min, 0.05 D). (6a) Periodic: fold over the Ofir grid (oversampling 3, P from 0.5 d to span/2); keep SDE >= 9 and SNR_pink >= 7.1, with >= 3 distinct transits each at SNR >= 3. Confirm with TLS backend='numba' on the best period. (6b) Mono: SNR_single >= 10 as a trigger, with candidates needing >= 15-20 (TIaRA uses 20); >= 3 consecutive in-transit cadences below 3 MAD (Hawthorn-style), not within 0.5w of an edge unless refit locally. (6c) Duo: two events in different sectors, each SNR >= 7, depth ratio consistent within 2 sigma, durations within 20%, combined SNR >= 12; enumerate dT/n aliases and prune by coverage. (7) Auto-veto: BIC transit vs step/box/outlier/GP-variability on a +/- 5 d chunk; SAP_BKG and centroid co-trend checks; odd/even and secondary-eclipse checks. (8) Thresholds tuned so that inverted light curves plus no-planet blind stars give at most about 0.05 false alarms per star. (9) Completeness from injection-recovery.",
+  "design_implication": "Freeze these numbers as config defaults with version tags. The blind test should run this exact config and be judged only on the held-out labels: recovery of the ~50 known-planet stars, and rejection of the ~50 no-planet stars and the labelled TOI false positives.",
+  "topic": "search",
+  "id": 12,
+  "verdict": {
+   "id": 12,
+   "status": "corrected",
+   "source": "Internal consistency check against claim 1 (wotan.t14) and Hawthorn 2024 Sec 3.1",
+   "correction": "Two fixes. (a) Window and duration cap: the largest window is 2.5 d and durations are capped at w/3, so the longest trial is 0.83 d (20 h). That misses the long transits this hunt is aiming for: Sun-like star at P=1000 d is up to 21.8 h, and an R=2 subgiant at P=365 d is 24-27 h. Add a w of about 3.5 d (or a GP/spline baseline), or raise the cap. (b) 'Hawthorn-style' trigger: Hawthorn used 3 consecutive 30-min points below 3 MAD. Three consecutive 2-min cadences cover only 6 min and would fire on noise and flares. Bin to 30 min first, or require about 15 cadences. The rest is design choice, consistent with the sources."
+  }
+ },
+ {
+  "claim": "lightkurve 2.6.0's TESS 'default' quality mask (17087) does NOT include SPOC bit 13 'Scattered Light Exclude' (4096). STScI's recommended mask (21183) does include it. In a recent sector, every bit-13 cadence has PDCSAP_FLUX = NaN but SAP_FLUX is still finite.",
+  "source": ".venv/lib/python3.12/site-packages/lightkurve/utils.py lines 220-291 (TessQualityFlags); https://outerspace.stsci.edu/display/TESS/2.0+-+Data+Product+Overview (Cadence Quality Flags table); empirical check on tess2025258001959-s0097-0000000150428135-0294-s_lc.fits (spoc-5.0.125)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Use one mask for all vetting: 21183 (= 17087 | 4096). Always drop non-finite flux too. Any check that touches SAP_FLUX or SAP_BKG (SAP depth for the centroid test, the background test, aperture comparisons) must mask 4096 and 2048 explicitly, or scattered-light ramps will look like single transits. Do not use 'hardest'.",
+  "detail": "Mask values in the installed source:\n- default = 17087: bits 1, 2, 4, 8, 16 (Argabrightening), 32 (Desat / momentum dump), 128 (Manual Exclude), 512 (Impulsive outlier), 16384 (Bad Calibration).\n- hard = 24319: default plus 64 (cosmic ray in aperture), 1024 (collateral cosmic ray), 2048 (Straylight, set manually by MIT), 4096 (Straylight2 / Scattered Light Exclude, set automatically by SPOC).\n- hardest = 65535: every bit, including 256 (Discontinuity) and 8192 (Planet Search Exclude). Not recommended.\n\nSTScI's suggested mask is binary 0101001010111111 = bits 1,2,3,4,5,6,8,10,13,15 = 21183. It differs from lightkurve's default only by 4096.\n\nSector 97 (TIC 150428135):\n- 8806 of 38316 cadences (23%) carry bit 4096. PDCSAP is NaN on all 8806; SAP_FLUX is NaN on 0.\n- Bits 4, 8, 16, 32 and 128 are NaN in PDCSAP (397 of 397 for bit 128) but only 8 of those are NaN in SAP.\n\nSector 1 reprocessed file (spoc-5.0.10): flagged bits were 4, 8, 16, 32, 128 (1797 cadences). All were NaN in PDCSAP. No QUALITY==0 cadence had NaN flux.",
+  "topic": "vetting",
+  "id": 13,
+  "verdict": {
+   "id": 13,
+   "status": "corrected",
+   "source": ".venv/lib/python3.12/site-packages/lightkurve/utils.py (TessQualityFlags: DEFAULT=1|2|4|8|16|32|128|512|16384=17087, HARD adds 64|1024|2048|4096=24319, HARDEST=65535); https://outerspace.stsci.edu/display/TESS/2.0+-+Data+Product+Overview (bit 13 = 4096 'Scattered Light Exclude (pipeline >= spoc-4.0.5)'; suggested mask binary 0101001010111111 = flags 1,2,3,4,5,6,8,10,13,15 = 21183); my re-run on tess2025258001959-s0097-...-0294-s_lc.fits (spoc-5.0.125) and the cached s0001 file (spoc-5.0.10-20200904)",
+   "correction": "The mask values and the 4096 difference are correct. Bit 4096 in s0097: 8806 of 38316 finite-TIME cadences (39335 rows in total). All 8806 have NaN PDCSAP and none have NaN SAP. The SAP detail is wrong for the other bits. Bits 4, 8, 16 and 32 are NaN in SAP as well as PDCSAP (1020 of 1020 for bit 8, 36 of 36 for bit 32). Only bit 128 keeps finite SAP: 8 of its 397 cadences are NaN. Across bits 4-128 combined, 1065 of 1454 are NaN in SAP. So SAP can stand in only for bit-4096 and bit-128 cadences. The s0001 figures are confirmed: 1797 flagged cadences, all NaN in PDCSAP, and no QUALITY==0 cadence has NaN flux."
+  }
+ },
+ {
+  "claim": "Data gaps and sector edges must be found from runs of non-finite PDCSAP, not from gaps in TIME. In sector 97 the TIME array has no gap over 0.3 d, but PDCSAP has four NaN blocks of 2.5-3.9 d (scattered light) about every 13.6 d.",
+  "source": "Empirical check of s0097 SPOC LC (TSTART 3933.66, TSTOP 3988.28 BTJD) and s0001 LC (one TIME gap of 1.13 d at 1338.52); gap rule from LEO-Vetter, Kunimoto et al. 2025, arXiv:2509.10619 \u00a7III.12-13 (https://arxiv.org/html/2509.10619v1)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Compute gaps on cadences that are finite and pass the quality mask. For each single or duo event: flag if mid-transit is within 2\u00d7T14 of a gap of 0.3 d or more, or of a sector edge. Flag if more than 25% of the expected in-transit cadences are missing. Treat flagged events as 'needs human look', not auto-reject.",
+  "detail": "Sector 97 spans 54.6 d at 2-min cadence (38316 cadences), with no TIME gap over 0.3 d. PDCSAP-finite gaps start at 3946.86 (3.23 d), 3960.34 (3.30 d) and 3974.39 (3.89 d). There is also a NaN block at the very start of the sector (3933.66-3936.16).\n\nThe edges of these blocks are where scattered-light and thermal ramps sit, which is the classic single-transit impostor.\n\nLEO-Vetter's rules:\n- A gap is at least 0.3 d of missing data.\n- A transit is 'near a gap' if its mid-time is within 2 transit durations of one. A TCE fails if 50% or more of its transits are near gaps.\n- Per transit: flag if more than 25% of expected cadences are missing.\n\nFor a single, 'one transit near a gap' is 100% of transits, so the LEO fail rule would trigger every time. Use it as a flag here.",
+  "topic": "vetting",
+  "id": 14,
+  "verdict": {
+   "id": 14,
+   "status": "confirmed",
+   "source": "My re-run on the s0097 LC: TSTART 3933.66, TSTOP 3988.28, max TIME step 0.21 d, PDCSAP gaps at 3946.86 (3.23 d), 3960.34 (3.30 d) and 3974.39 (3.89 d), first finite PDCSAP at 3936.16. s0001: one TIME gap of 1.13 d at 1338.52. LEO-Vetter code https://github.com/mkunimoto/LEO-Vetter: leo_vetter/individual.py transit_events(gap=0.3) uses diffs > 0.3; N_gap_2.0 uses fit_tran = |phase| < 2*qtran (main.py line 33); thresholds.py frac_gap 0.5 with '>='; rubble <= 0.75 marks a transit bad (individual.py recompute_MES). arXiv:2509.10619 \u00a7III.12-13 agrees.",
+   "correction": "Minor: in the code a gap is a step strictly greater than 0.3 d. A transit with more than 25% of its cadences missing (rubble <= 0.75) is not just flagged: it is dropped from the valid-transit count, which feeds the N_transit >= 3 test."
+  }
+ },
+ {
+  "claim": "Momentum dumps (QUALITY bit 6, value 32) happen every ~2.5 d in Sector 1 and every 6.2-7.3 d in Sector 97. Data glitches at dump times are a leading cause of spurious single events. Pipelines that auto-reject dump coincidences have also thrown away real singles.",
+  "source": "Empirical: s0001 dumps at 1327.84, 1330.34 BTJD...; s0097 has 8 dumps spaced 7.28, 6.15, 7.21, 6.47, 6.90, 7.31, 7.06 d. Eisner et al. 2021 MNRAS 501, 4669 (arXiv:2011.13944) \u00a75 and notes on TOI-2065.01. Guerrero et al. 2021 ApJS 254, 39 \u00a76.1 (TEC flags TCEs coincident with momentum dumps).",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Store dump times from bit 32. Flag (do not reject) any event with a dump cadence within mid-transit \u00b1 T14. Show the dump markers on the review-page plot. A harder veto (dump inside [t0 \u2212 T14/2, t0 + T14/2] and the transit model not preferred over the step/outlier models) is optional.",
+  "detail": "Dump cadences and the bit-128 'manual exclude' cadences next to them are already NaN in PDCSAP. The flux around them can still carry pointing-settling glitches.\n\nPlanet Hunters TESS (Eisner 2021):\n- In the first vetting pass, the most common reasons for discarding a light curve were momentum dumps and background events.\n- Candidates that went through LATTE review split into roughly 40% (background) eclipsing binaries, 25% systematics, 15% background events and 10% stellar signals.\n- TOI-2065.01 was first discarded because SPOC paired the real single transit with a glitch at a momentum-dump time, which then failed the odd/even test.\n\nThis is why the check should be a flag shown to the human vetter, not an automatic veto.",
+  "topic": "vetting",
+  "id": 15,
+  "verdict": {
+   "id": 15,
+   "status": "corrected",
+   "source": "My re-run: s0001 dumps at 1327.84, 1330.34, ..., spaced 2.50 d (one 4.34 d step across the orbit gap); s0097 has 8 dumps spaced 7.28, 6.15, 7.21, 6.47, 6.90, 7.31, 7.06 d. Eisner et al. 2021 (arXiv:2011.13944) \u00a75, and Appendix notes on TIC 356710041 / TOI 2065.01 and TIC 408636441 / TOI 1759.01. Guerrero et al. 2021 \u00a76.1 ('TEC also flags TCEs with large centroid offsets and those occurring at the same time as a spacecraft momentum dump'). ExoFOP TOI CSV downloaded 2026-12-22.",
+   "correction": "The dump cadences and the Guerrero \u00a76.1 citation check out. Two corrections. (1) The ~40% (background) EB / ~25% systematics / ~15% background events / ~10% other split covers the candidates discarded at the LATTE stage, about 90% of those assessed, not all candidates that went through LATTE. (2) TOI-2065.01 is still TFOPWG APC with Period 0, so it does not show that a real planet was thrown away. A better example is TIC 408636441 = TOI-1759.01, now TFOPWG CP with P = 18.85 d. It failed SPOC's odd-even test because an extra event at a momentum dump was paired with its single transit."
+  }
+ },
+ {
+  "claim": "A centroid-shift test can be built from MOM_CENTR1/2. Source offset = \u0394c \u00d7 (1/\u03b4 \u2212 1) (Bryson et al. 2013, eq. 9). TESS pixels are 21.11\u2033. SPOC adds a systematic error term so that offsets under 7.5\u2033 are never 3\u03c3-significant (\u03c3_sys \u2248 2.5\u2033). Foreman-Mackey et al. 2016 rejected single events with an implied offset over 0.5 px. LEO-Vetter fails offsets over 15\u2033.",
+  "source": "Bryson et al. 2013 PASP 125, 889 eq. 9 and 12 (https://ar5iv.labs.arxiv.org/html/1303.0052). Foreman-Mackey et al. 2016 AJ 152, 206 eq. 3 (arXiv:1607.08237). Guerrero et al. 2021 ApJS 254, 39 \u00a75 (7.5\u2033 floor; centroid errors 5e-4 px at Tmag 9, 2.7e-3 px at Tmag 12). LEO thresholds.py 'offset': 15 (https://github.com/mkunimoto/LEO-Vetter/blob/main/leo_vetter/thresholds.py). Pixel scale from CDELT1/2 = 0.005864127\u00b0 in the APERTURE header of the s0001 file.",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Recipe:\n1. Detrend each centroid axis with a 1st-2nd order polynomial over t0 \u00b1 3\u00b7T14, excluding the transit.\n2. \u0394c = mean(in-transit) \u2212 mean(out-of-transit).\n3. Estimate \u03c3_\u0394c empirically: slide the same in-transit window over out-of-transit data. Do not use MOM_CENTR_ERR.\n4. D = |\u0394c|\u00b7(1/\u03b4_SAP \u2212 1) \u00d7 21.1\u2033. Add 2.5\u2033 in quadrature to \u03c3_D.\n5. Flag if S > 3 and D > 10.5\u2033 (0.5 px). Fail if S > 3 and D > 15\u2033.\n6. Also compute the shift expected if the target is the source, from RA_OBJ/DEC_OBJ and the APERTURE WCS, because crowded apertures shift even when the target is the source.\nFor shallow survivors, follow up with TPF difference imaging.",
+  "detail": "The formal errors underestimate the real noise. Measured 2-min scatter for a Tmag 10.9 star:\n- Sector 1: 0.0043 / 0.0062 px (column / row). Sector 97: 0.0025 / 0.0028 px.\n- Median MOM_CENTR1_ERR: 0.0010-0.0012 px, so 2-6\u00d7 too small.\n- PSF_CENTR1/2 are 100% NaN.\n\nCentroids come from APERTURE pixels with bit value 8. In the s0001 file these are 9 pixels with value 267 = 1+2+8+256, the same pixels as the optimal aperture (bit 2). So \u03b4 must be the SAP depth inside that aperture, not the crowding-corrected PDCSAP depth.\n\nRough sensitivity for a 3 h single (90 cadences, \u03c3 \u2248 0.005 px): \u03c3_\u0394c \u2248 5e-4 px.\n- \u03b4 = 5000 ppm: \u03c3_D \u2248 0.1 px (2\u2033).\n- \u03b4 = 1000 ppm: \u03c3_D \u2248 0.5 px (10\u2033).\nThe test is weak for shallow singles. LEO uses PRF fits to difference images (the transit-diffImage package) for that reason.\n\nBryson's caveats: centroids shift even when the target is the source if other stars contribute flux, and the method over-estimates the offset near aperture edges.",
+  "topic": "vetting",
+  "id": 16,
+  "verdict": {
+   "id": 16,
+   "status": "confirmed",
+   "source": "Bryson et al. 2013 eq. 9 (https://ar5iv.labs.arxiv.org/html/1303.0052): position = C_out - (1/d_obs - 1)*\u0394C; eq. 12 is the d << 1 form; caveats on field-star flux and aperture edges are as stated. Foreman-Mackey et al. 2016 eq. 3: reject if \u0394C(1/\u03b4 - 1) > 0.5 px. Guerrero et al. 2021: 7.5\u2033 3\u03c3 floor in \u00a75.1; centroid errors 1e-4 / 5e-4 / 2.7e-3 px at Tmag 6 / 9 / 12 in \u00a74.1. LEO thresholds.py 'offset': 15 (arcsec, offset_qual). My re-run: CDELT 0.0058641276\u00b0 = 21.11\u2033; MAD point-to-point centroid scatter 0.0043/0.0062 px (s0001) and 0.0025/0.0028 px (s0097); median MOM_CENTR_ERR 0.0010-0.0012 px; PSF_CENTR 100% NaN; s0001 APERTURE has 9 pixels of value 267, and the bit-8 pixels are exactly the bit-2 pixels.",
+   "correction": "Citation detail: the Tmag-dependent centroid errors are in Guerrero \u00a74.1, not \u00a75. In s0097 the aperture codes differ (13 pixels of value 43), but there too the bit-8 pixels are exactly the bit-2 pixels."
+  }
+ },
+ {
+  "claim": "Single-event shape vetting: Foreman-Mackey et al. 2016 passed a single event only if a transit model had a lower BIC than every alternative: GP-only variability (Mat\u00e9rn-3/2), a single outlier, a step (sensitivity dropout), and a box. They also rejected grazing fits with b > 1 \u2212 Rp/R*.",
+  "source": "Foreman-Mackey et al. 2016 AJ 152, 206 \u00a72.2-2.3, eq. 2-3 (arXiv:1607.08237)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Implement this as the core single/duo vetter:\n- Use a \u00b15 d window, binned to 10-30 min.\n- Fit five models, each with a GP noise model. Pass only if BIC(transit) < min(BIC of the others). Store \u0394BIC margins for the review page.\n- Add LEO's per-event checks: SHP > 0.6 means flux increases inside the event (fail). Asymmetry ASYM > 8 (code) / 10 (paper) fails. For N_tr \u2264 5, a Chases value below 0.78 means the event is not unique locally.",
+  "detail": "In FM16, the box model was the strictest comparison: it vetoed about half of the Kepler candidate events, followed by the variability model.\n\nTheir window was at most 500 Kepler long-cadence points (about 10 d). They used BIC_k = \u22122 ln L* + J ln N.\n\nTheir detection stage accepted peaks above 25\u00d7 the running noise of the depth-SNR scalar, and analysed the 3 strongest events per star.\n\nLEO defaults from thresholds.py: SHP 0.6, ASYM 8, chases 0.78, AIC1 \u221260 (N_tr \u2264 10).",
+  "topic": "vetting",
+  "id": 17,
+  "verdict": {
+   "id": 17,
+   "status": "confirmed",
+   "source": "Foreman-Mackey et al. 2016 (arXiv:1607.08237) \u00a72.1-2.2: models are transit, variability (pure GP), outlier, step (SPSD) and box, all with Mat\u00e9rn-3/2 GP noise; 'The box model is the most restrictive comparison, vetoing about half of the candidate events ... followed by the variability model'; reject if b > 1 - Rp/R*; window of no more than 500 cadences (~10 d); BIC_k = -2 ln L* + J ln N (eq. 2); peaks over 25\u00d7 the running noise; three highest-SNR events per target. LEO thresholds.py: SHP 0.6, ASYM 8, chases 0.78, AIC1 -60 when N_transit <= 10.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Transit duration vs stellar density (TIC v8 'rho', solar units). LEO-Vetter computes R*/a = 0.2375\u00b7\u03c1*^(-1/3)\u00b7P^(-2/3) (P in days) and q_circ = arcsin(R*/a)/\u03c0. It fails a signal if q_circ/q_obs < 0.6, q_obs > 0.5, fitted a/R* < 1.5, or catalogue a/R* < 2. For singles the relation is inverted to estimate the period.",
+  "source": "LEO-Vetter parameters.py get_q() lines 84-85 and thresholds.py unphysical_duration() (https://github.com/mkunimoto/LEO-Vetter); Kunimoto et al. 2025 \u00a7III.4. TIC v8 query via astroquery.mast Catalogs.query_criteria(catalog='TIC', ID=150428135) returned rho = 5.59967 \u00b1 0.228, rad = 0.419, mass = 0.413, lumclass = DWARF, contratio = 0.0109.",
+  "confidence": "medium",
+  "impact": "critical",
+  "design_implication": "Blind test (multi-transit): use LEO's rule as is.\n\nSingles: compute P_est(b_fit, e=0) and P_cov, the shortest period not ruled out by the multi-sector coverage.\n- If P_est < P_cov/8, the event needs a transverse velocity 2\u00d7 faster than circular, which means e \u2273 0.6 or the wrong host. Flag as possible eclipsing binary on another star or a wrong \u03c1*.\n- Also flag lumclass = GIANT or e_rho/rho > 0.5.\n- Show P_est on the review page.",
+  "detail": "The 0.2375 constant checks out: (3\u03c0/(G\u00b7\u03c1_sun\u00b7(1 d)\u00b2))^(1/3) = 0.2375. The equivalent time form for b = 0 and a circular orbit is T \u2248 13.0 h \u00b7 (P/365.25 d)^(1/3) \u00b7 (\u03c1*/\u03c1_sun)^(-1/3).\n\nFor a single: P_est \u2248 365.25 d \u00b7 \u03c1* \u00b7 (T14/13.0 h)\u00b3 / ((1+k)\u00b2 \u2212 b\u00b2)^(3/2).\n\nThe factor 8 comes from the photo-eccentric velocity ratio g = (1 + e sin \u03c9)/\u221a(1 \u2212 e\u00b2). Velocity scales as P^(-1/3), so a period 8\u00d7 too short means the event is 2\u00d7 too fast. g = 2 needs e = 0.6 at \u03c9 = 90\u00b0 (Dawson & Johnson 2012). This threshold is derived here, not published.\n\nThe SPOC light-curve header also carries RADIUS, TEFF and LOGG but not mass, so \u03c1* has to come from the TIC.",
+  "topic": "vetting",
+  "id": 18,
+  "verdict": {
+   "id": 18,
+   "status": "confirmed",
+   "source": "LEO-Vetter parameters.py lines 84-85: get_q = arcsin(0.2375/rho^(1/3)/per^(2/3))/pi. thresholds.py unphysical_duration(): transit_aRs < 1.5 or aRs < 2, q/trap_qtran < 0.6, trap_qtran > 0.5, or isnan(sig_sec). arXiv:2509.10619 \u00a7III.4. The constant checks out: (3\u03c0/(G\u03c1_sun\u00b786400\u00b2))^(1/3) = 0.2375. g = 1.6/0.8 = 2 at e = 0.6, \u03c9 = 90\u00b0. My TIC query: rho 5.59967 \u00b1 0.227958, rad 0.419457, mass 0.413261, DWARF, contratio 0.01093. The SPOC header has RADIUS, TEFF and LOGG but no MASS.",
+   "correction": "Note: the repo test has a fifth fail condition the claim leaves out, np.isnan(sig_sec), so any TCE without a computable secondary significance fails 'unphysical orbit'. The paper (\u00a7III.4) lists only q > 0.5, q_circ/q < 0.6 and fitted a/R* < 1.5. The aRs < 2 and NaN conditions exist only in the code."
+  }
+ },
+ {
+  "claim": "Odd/even test: LEO computes OE = |\u03b4_odd \u2212 \u03b4_even| / \u221a(\u03c3_odd\u00b2 + \u03c3_even\u00b2) and fails above 3 (and fails timing differences above 10\u03c3). The installed TLS 2.3.0 'odd_even_mismatch' divides by \u03c3_odd + \u03c3_even instead, so the same data gives a value up to \u221a2 smaller.",
+  "source": "Kunimoto et al. 2025 \u00a7IV.4 (arXiv:2509.10619) and LEO thresholds.py odd_even() (sig_dep > 3, sig_epo > 10); .venv/lib/python3.12/site-packages/transitleastsquares/main.py lines 381-384 and stats.py intransit_stats() lines 706-711",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Blind test: compute OE with quadrature errors (or use TLS's value with a threshold of 2.12) and fail above 3. Use red-noise-aware \u03c3 (in-transit scatter binned at T14), not std/\u221aN.\n\nDuos: apply the same formula to the two individual depths. Flag if over 3\u03c3, or if durations differ by more than 3\u03c3: the pair may be an eclipsing binary's primary and secondary at 2\u00d7 the period.\n\nSingles: not applicable.",
+  "detail": "TLS 2.3.0 (dated 12 Nov 2026 in version.py):\n- odd_even_mismatch = |d_odd \u2212 d_even| / (std_odd + std_even).\n- Each std = std(in-transit flux)/\u221aN. This includes the ingress/egress shape and ignores red noise.\n- With equal \u03c3, a TLS value of 3 equals a quadrature value of 4.24, so TLS is less sensitive at the same nominal threshold.\n\nTLS also labels transit index i % 2 == 0 as 'even', counting transits that fell in gaps.",
+  "topic": "vetting",
+  "id": 19,
+  "verdict": {
+   "id": 19,
+   "status": "confirmed",
+   "source": "LEO oddeven.py diff_significance(): |v1 - v2|/sqrt(e1\u00b2 + e2\u00b2), with depth errors sqrt(sig_w\u00b2/n_in + sig_r\u00b2/N_transit). thresholds.py odd_even(): sig_dep > 3, sig_epo > 10. .venv/lib/python3.12/site-packages/transitleastsquares/main.py lines 382-384: abs(d_odd - d_even)/(std_odd + std_even). stats.py lines 697-714: i % 2 == 0 is 'even', looping over all transit_times including empty ones; std = std(in-transit)/sqrt(N). version.py: 2.3.0, '12 Nov 2026'.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Secondary eclipse: LEO treats a secondary as significant via model-shift metrics (MS4 > 0 with MS5 > \u22121 or MS6 > \u22121). It exempts the signal as planet-like if \u03b4_sec < 0.1\u00b7\u03b4_pri, b < 0.95, Rp < 22 R\u2295 and geometric albedo < 1. TESS's TEC triage puts significant-secondary signals in Tier 3 unless they are consistent with reflected light.",
+  "source": "LEO thresholds.py secondary() lines 51-70; Kunimoto et al. 2025 \u00a7IV.3; Guerrero et al. 2021 ApJS 254, 39 \u00a76.1 (TEC Tier Three)",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Multi-transit (blind test):\n- Fold, search a box of width T14 at all phases except |phase| < q, and take the strongest dip.\n- Significant if SNR_sec > 3 with red-noise \u03c3.\n- Compute A_g = \u03b4_sec\u00b7(a/Rp)\u00b2. Fail if A_g > 1 or \u03b4_sec > 0.1\u00b7\u03b4_pri, unless all LEO exemption conditions hold.\n\nSingles/duos (no fold possible):\n- Run a single-event search over all sectors for any other dip with duration 0.5-2\u00d7 T14 and SNR > 3 and a different depth; list it as a possible secondary.\n- For each duo alias P_n = \u0394t/n, check whether phase 0.5 was observed and is flat.",
+  "detail": "MS4-MS6 are the secondary-eclipse versions of the Robovetter's MS1-MS3 uniqueness metrics. The paper text says MS4 > 0, MS5 > \u22121 AND MS6 > \u22121, but the repo code uses (MS4 & (MS5 | MS6)). The code is what actually runs.\n\nAn eccentric eclipsing binary's secondary can fall at any phase, which is why the singles search covers the whole light curve rather than only phase 0.5.",
+  "topic": "vetting",
+  "id": 20,
+  "verdict": {
+   "id": 20,
+   "status": "confirmed",
+   "source": "LEO thresholds.py secondary(): returns (MS4 & (MS5 | MS6)) & ~albedo. MS4 is also forced true when Fred > 1.8. albedo = Rp < 22 & albedo < 1 & dep_sec < 0.1*dep & transit_b < 0.95. arXiv:2509.10619 \u00a7IV.3 states MS4 > 0 AND MS5 > -1 AND MS6 > -1. Guerrero et al. 2021 \u00a76.1: a significant-secondary or out-of-transit-variability flag sends a TCE to Tier Three unless the secondary is consistent with reflected light.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Shape and size limits: LEO fails V = Rp/R* + b \u2265 1.5 (Kepler DR25 used 1.04) and Rp > 22 R\u2295. Foreman-Mackey 2016 rejected grazing singles (b > 1 \u2212 Rp/R*). The PDCSAP depth is already corrected for crowding (CROWDSAP) and flux fraction (FLFRCSAP).",
+  "source": "LEO thresholds.py _default_thresholds {'V_shape': 1.5, 'size': 22}; Kunimoto et al. 2025 \u00a7IV.1-2; Foreman-Mackey et al. 2016 \u00a72.2. Header values read from the local files: CROWDSAP 0.9976 / FLFRCSAP 0.848 (s0001), CROWDSAP 0.984 / FLFRCSAP 0.907 (s0097).",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Fit k and b with a \u03c1* prior and compute Rp = k\u00b7R*(TIC rad).\n- Fail if Rp > 22 R\u2295 or V \u2265 1.5.\n- Flag (do not fail) if V > 1 (grazing; FM16's cut) or 8 R\u2295 < Rp < 22 R\u2295.\n- Flag if CROWDSAP < 0.8 (more than 20% of aperture flux from other stars).\n- Report \u0394m_max = \u22122.5\u00b7log10(\u03b4_obs): the faintest neighbour that could produce the depth by being fully eclipsed. Check Gaia/TIC stars within ~3 px (63\u2033) against it.",
+  "detail": "Brown dwarfs and the smallest stars are about 1 R_Jup (11.2 R\u2295), so radii between 8 and 22 R\u2295 are ambiguous between planet and stellar companion.\n\nAs a worked example, \u03b4 = 1000 ppm gives \u0394m_max = 7.5 mag. Planet Hunters TESS ruled out neighbours more than 5 mag fainter for their candidates (Eisner 2021 \u00a76).\n\nOnly use the SAP depth for the centroid formula (finding 4), never for the radius.",
+  "topic": "vetting",
+  "id": 21,
+  "verdict": {
+   "id": 21,
+   "status": "confirmed",
+   "source": "LEO thresholds.py: 'V_shape': 1.5, 'size': 22. arXiv:2509.10619 \u00a7IV.1-2: fail if V >= 1.5, versus Kepler DR25's V < 1.04. FM16 \u00a72.2: b > 1 - Rp/R* rejected. Eisner 2021: neighbours more than 5 mag fainter ruled out. My header read: CROWDSAP 0.99761 / FLFRCSAP 0.84805 (s0001) and 0.98400 / 0.90668 (s0097). -2.5 log10(1e-3) = 7.5 mag.",
+   "correction": "Trivial: the code tests V > 1.5 while the paper says >= 1.5."
+  }
+ },
+ {
+  "claim": "Background-driven fake dips: SAP_FLUX has SAP_BKG (summed over the aperture) subtracted, so a bump in the background estimate shows up as a dip. LATTE/PHT uses the background-flux plot specifically to catch asteroids and 'fireflies'. In a test, the installed SkyBoT client gave identical results for location='C57' (TESS) and '500' (geocentric).",
+  "source": "Eisner et al. 2021 (arXiv:2011.13944) \u00a75 (LATTE diagnostics: 'background events such as asteroids or fireflies'); .venv/lib/python3.12/site-packages/astroquery/imcce/core.py cone_search_async() lines 447-530; live test: RA 10\u00b0, Dec 4\u00b0, 2021-09-20, radius 20\u2032 returned 41 identical objects for both locations",
+  "confidence": "medium",
+  "impact": "critical",
+  "design_implication": "Per event:\n1. Measure the SAP_BKG excess in the transit window against the median over \u00b13\u00b7T14, using only cadences that pass mask 21183.\n2. Flag if the excess is over 3\u03c3 and coincides with the dip, or if the excess can explain \u2265 30% of the flux deficit.\n3. Run Skybot.cone_search at mid-transit with a radius of at least 10\u2032 and list objects with V < 18 as a hint only. Do not trust it as precise for TESS positions.\n4. Plot SAP_BKG, SAP_FLUX, PDCSAP and both centroids on the review page.",
+  "detail": "An asteroid crossing the background annulus raises the background estimate and creates a dip lasting a few hours. One crossing the aperture causes a brightening instead.\n\nThe TESS parallax for a main-belt asteroid can be several arcminutes: apogee ~375,000 km against ~2.2e8 km to the asteroid gives ~6\u2032. Since 'C57' made no difference in the test, SkyBoT positions here are effectively geocentric.\n\nThe 30% threshold is a starting point derived for this project, not published; calibrate it with injections.",
+  "topic": "vetting",
+  "id": 22,
+  "verdict": {
+   "id": 22,
+   "status": "confirmed",
+   "source": "Eisner et al. 2021 \u00a75 (LATTE 'Background Flux ... background events such as asteroids or fireflies'). .venv/lib/python3.12/site-packages/astroquery/imcce/core.py cone_search_async() line 447 (location='500', sent as '-loc' at line 616). My live re-run (RA 10\u00b0, Dec 4\u00b0, 2021-09-20, 20\u2032): '500' and 'C57' both returned 41 objects with identical names and 0.0\u2033 position differences.",
+   "correction": "Extra finding: location='568' (Mauna Kea) also returned positions identical to '500' to 0.0\u2033. Topocentric parallax should shift main-belt objects by several arcseconds, so the location argument seems to be ignored entirely in this path, not only for C57. Treat SkyBoT positions as geocentric and use a match radius of several arcminutes to cover TESS parallax."
+  }
+ },
+ {
+  "claim": "Use LEO-Vetter 1.2.0 for the blind test only. It is maintained, installs cleanly with numpy 2.5.5 on Python 3.12, and is TESS-specific, but it hard-codes a minimum of 3 transits, so every single or duo fails. exovetter 0.0.16 also resolves, but all its tests need a period and its centroid test needs a target-pixel file.",
+  "source": "https://github.com/mkunimoto/LEO-Vetter (pushed 2026-12-08, GPLv3, setup.py deps: numpy, scipy, brokenaxes, batman-package, lmfit); PyPI leo-vetter 1.2.0 (2026-07-29); LEO thresholds.py 'N_transit': 3 and invalid_transits(); https://github.com/spacetelescope/exovetter vetters.py (pushed 2026-04-27, 24 open issues); `uv pip compile --python-version 3.12` with numpy==2.5.5 resolved both",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Blind test: add leo-vetter as an optional dependency and run it as the reference vetter on known planets, TOI false positives and non-planet stars, alongside our own checks. Report recovery and rejection rates for both.\n\nHunt: write our own single/duo vetters in Python, reusing LEO's formulas and thresholds. Do not copy GPL code into a differently licensed repo.\n\nexovetter: skip, or use LPP/ModShift only as a cross-check.",
+  "detail": "LEO-Vetter:\n- The resolver picked batman-package 2.5.3 (has a cp312 macOS arm64 wheel) and lmfit 1.3.4.\n- Pixel-level vetting needs transit-diffImage, installed from GitHub (stevepur/transit-diffImage), not PyPI.\n- Published performance: 91% completeness and 97% reliability against false alarms on simulated data. The thresholds were tuned on QLP light curves.\n- Repo defaults differ slightly from the paper: ASYM 8 vs 10, max_SES/MES 0.8 vs 0.88, plus an extra aRs < 2 condition.\n\nexovetter vetters: ModShift, Lpp, OddEven (dur_frac 0.3), TransitPhaseCoverage, Sweet (threshold_sigma 3), Centroid (needs a lightkurve TPF), VizTransits, LeoTransitEvents.",
+  "topic": "vetting",
+  "id": 23,
+  "verdict": {
+   "id": 23,
+   "status": "confirmed",
+   "source": "PyPI leo-vetter: 1.0.0 (2026-04-08), 1.1.0 (2026-04-29), 1.2.0 (2026-07-29). GitHub API: pushed_at 2026-12-08, GPL-3.0. setup.py deps: numpy, scipy, brokenaxes, batman-package, lmfit. My `uv pip compile --python-version 3.12` with numpy==2.5.5 resolved batman-package 2.5.3 (cp312 macosx_11_0_arm64 wheel exists), lmfit 1.3.4 and scipy 1.18.1, and also resolved exovetter 0.0.16. thresholds.py 'N_transit': 3. exovetter master vetters.py: OddEven(dur_frac=0.3), Sweet(threshold_sigma=3), Centroid.run(tce, lk_tpf). Repo pushed 2026-04-27 with 24 open issues. arXiv:2509.10619 abstract and \u00a7III.5, \u00a7III.11.",
+   "correction": "Nuance for the blind test: LEO's thresholds were tuned on QLP FFI light curves of about 198,640 M dwarfs (Sectors 1-70), not on general SPOC 2-min stars. The 97% reliability figure is computed from observed TCEs (Eq. 16), even though the abstract says 'simulated data'."
+  }
+ },
+ {
+  "claim": "TRICERATOPS 1.1.0 cannot be installed in this project's environment: on Python below 3.13 it pins numpy<2, scipy<1.14, setuptools<81 and pytransit==2.2. DAVE is unmaintained (last push 2021-03-25) and needs Octave and pyfits.",
+  "source": "https://github.com/stevengiacalone/triceratops/blob/master/setup.py (v1.1.0, comments say pytransit 2.2 'predates NumPy 2' and uses removed names); uv error: 'triceratops>=1.1.0 depends on numpy{python_full_version < '3.13'}>=1.18.1,<2 and you require numpy==2.5.5'; Giacalone et al. 2021 AJ 161, 24 (thresholds); https://github.com/exoplanetvetting/DAVE README (Kostov et al. 2019)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Never add triceratops to the main pyproject: it will either fail to resolve or silently install an old version likely to break at runtime. If statistical validation is wanted for final survivors, run it in a separate uv environment (Python 3.13, or 3.12 with numpy 1.26). Pass a grid of period aliases for singles, since it needs a period. Validated: FPP < 0.015 and NFPP < 1e-3. Likely planet: FPP < 0.5 and NFPP < 1e-3. Do not use DAVE.",
+  "detail": "Without a pinned version, uv silently falls back to triceratops 1.0.21 with pytransit 2.2.0 on numpy 2.5.5. That combination resolves but will likely fail at runtime, because pytransit 2.2 uses NumPy names that NumPy 2 removed.\n\nTRICERATOPS also queries the TIC/Gaia for nearby stars and needs network access.\n\nDAVE:\n- Last push 2021-03-25 (barentsen/dave fork: 2020-01-27). Not on PyPI.\n- Its README lists octave, pyfits, metric_learn, PyGnuplot, clipboard and K2-specific python-bls.",
+  "topic": "vetting",
+  "id": 24,
+  "verdict": {
+   "id": 24,
+   "status": "confirmed",
+   "source": "https://github.com/stevengiacalone/triceratops/blob/master/setup.py (version 1.1.0): numpy>=1.18.1,<2 and scipy<1.14 when python_version < '3.13'; setuptools<81 when python_version >= '3.12'; pytransit==2.2 unconditional. A comment says pytransit 2.2 predates NumPy 2 and uses removed names. My uv compile: the stated error for triceratops>=1.1.0, and an unpinned resolve to triceratops 1.0.21 with pytransit 2.2.0. DAVE: GitHub pushed 2021-03-25 (barentsen fork 2020-01-27); README lists octave, pyfits, metric_learn, gnuplot/PyGnuplot, clipboard, and dfm python-bls for K2. PyPI 'dave' is an unrelated YAML CLI tool.",
+   "correction": "Note: on Python >= 3.13, triceratops 1.1.0 requires numpy>=2.1 and scipy>=1.14 and shims the removed names. A separate Python 3.13 environment is therefore a workable route if TRICERATOPS is wanted."
+  }
+ },
+ {
+  "claim": "SPOC's planet search only creates a candidate signal with MES > 7.1, passing consistency tests, and at least two transits. Single-transit stars are therefore invisible to it by design, which supports the hunt's niche. SPOC's validation stage (DV) needs at least two transits to fold, so for singles we must rebuild it per event.",
+  "source": "Guerrero et al. 2021 ApJS 254, 39 \u00a74 (TPS: 'MES in excess of 7.1 \u2026 and at least two transits'); Foreman-Mackey et al. 2016 \u00a71 (requiring three or more transits removes many false signals; relaxing it needs a higher SNR threshold)",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Require a higher bar for singles than for multi-transit signals: event SNR \u2265 10 as a starting cut (calibrate by injection-recovery), plus the full per-event check set (findings 2-6, 8-10).\n\nOrder the checks cheapest-first:\n1. Quality and gap\n2. Momentum dump\n3. Background\n4. Shape BIC\n5. V-shape / radius\n6. Density/period\n7. Centroid\n8. Duo depth parity\n9. Secondary search\nThen the review page.",
+  "detail": "The SNR \u2265 10 cut is a project suggestion, not taken from SPOC. FM16 used 25\u00d7 the running noise of their own detection scalar, which is not directly comparable.\n\nTESS's TEC triage (Guerrero 2021) also flags signals with large centroid offsets or that coincide with momentum dumps.",
+  "topic": "vetting",
+  "id": 25,
+  "verdict": {
+   "id": 25,
+   "status": "corrected",
+   "source": "Guerrero et al. 2021 (arXiv:2103.12538) \u00a75.1: TPS designates TCEs with 'MES in excess of 7.1, a passing grade on a series of transit consistency tests, and at least two transits'. \u00a78.1 on single transits. \u00a76.1 on centroid and momentum-dump flags. FM16 \u00a71. ExoFOP TOI CSV: 109 TOIs with Period = 0.",
+   "correction": "The TPS criteria are in Guerrero \u00a75.1, not \u00a74. 'Invisible by design' overstates it. Guerrero \u00a78.1 says singles are 'occasionally detected when the transit happens to line up with either spurious noise events or to a data gap', and the TOI team releases them with the period removed: 109 TOIs currently have Period = 0. Eisner 2021 also found 18 PHT candidates that were SPOC TCEs. So singles can appear as TCEs or TOIs paired with a glitch, and the novelty check must still search TOIs and TCEs."
+  }
+ },
+ {
+  "claim": "With the installed astropy 8.0.3, lightkurve 2.6.0 caches downloads in ~/.cache/lightkurve, not ~/.lightkurve/cache as the lightkurve docs say. A cache hit is decided only by os.path.exists, so a file cut short by an interrupted download counts as cached and fails later when read.",
+  "source": ".venv/lib/python3.12/site-packages/lightkurve/config/__init__.py:37-79; .../lightkurve/search.py:330-360; .../astropy/config/paths.py:545-560 (versionchanged 8.0: XDG_CACHE_HOME default, ASTROPY_CACHE_DIR env var); .../lightkurve/io/read.py:100-112; probe: lk.config.get_cache_dir() -> ~/.cache/lightkurve",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Set lk.conf.cache_dir explicitly to a project data folder, and never rely on the implicit default. Our own downloader should write to <path>.part, check the byte count against Content-Length and the ETag, then rename to the final name.",
+  "detail": "Cache layout is {cache_dir}/mastDownload/{obs_collection}/{obs_id}/{productFilename}. The probe file is ~/.cache/lightkurve/mastDownload/TESS/tess2018206045859-s0001-0000000150428135-0120-s/..._lc.fits, 2,039,040 bytes. The config dir is ~/.config/lightkurve and astroquery's cache is ~/.cache/astroquery. astroquery's own _download_file compares the size with content-length (astroquery/query.py:449-510), but lightkurve skips that check.",
+  "topic": "data",
+  "id": 26,
+  "verdict": {
+   "id": 26,
+   "status": "confirmed",
+   "source": "lightkurve/config/__init__.py:37-79 (docstring still says $HOME/.lightkurve/cache but code calls astropyconfig.get_cache_dir); astropy/config/paths.py:545-560 (8.0: $XDG_CACHE_HOME, ASTROPY_CACHE_DIR); lightkurve/search.py:330-360 (os.path.exists only); astroquery/query.py:449-510 compares content-length; local: get_cache_dir()=~/.cache/lightkurve, get_config_dir()=~/.config/lightkurve; probe file is 2,039,040 B"
+  }
+ },
+ {
+  "claim": "The slow step is the MAST search, not the download. One lk.search_lightcurve('TIC 150428135', mission='TESS') took 57.3 s and returned 217 products from 14 authors. Fetching the 2 MB SPOC light curve straight from S3 over HTTPS took 0.74 s. Search results are memoized only in memory (@cached from the memoization package), so every new process repeats the query.",
+  "source": "Probe run 2026-12-22 in ~/ExoPlanet; .venv/lib/python3.12/site-packages/lightkurve/search.py:17,590,719,851 (@cached)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Never call lightkurve search once per star in the pipeline. Build a product manifest once, offline (see the curl-script and target-list findings), store it as parquet, and fetch files by their known paths. At about 57 s per star, searching 5,000 stars would take about 80 hours.",
+  "detail": "Authors and exposure times found for this one CVZ star: SPOC 120s x37, SPOC 20s x26, TESS-SPOC 1800/600/200s x11/10/8, QLP 1800/600/200s x10/10/16, plus CDIPS, GSFC-ELEANOR-LITE, TGLC, TASOC, TARS, T16 and DIAMANTE.",
+  "topic": "data",
+  "id": 27,
+  "verdict": {
+   "id": 27,
+   "status": "confirmed",
+   "source": "lightkurve/search.py:17 'from memoization import cached' and @cached at lines 590, 719, 851 (memoization 0.4.0 is in-process only)",
+   "correction": "The caching behaviour is confirmed from source. I did not re-measure the 57.3 s search, the 217 products or the 0.74 s S3 fetch."
+  }
+ },
+ {
+  "claim": "The MAST download API now just sends an HTTP 307 redirect to the public S3 bucket, and S3 keys follow a fixed pattern you can build from the TIC ID. A file can be fetched anonymously over HTTPS with no AWS account and no boto3.",
+  "source": "curl -I https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/tess2018206045859-s0001-0000000150428135-0120-s_lc.fits -> 307, Location: https://stpubdata.s3.us-east-1.amazonaws.com/tess/public/tid/s0001/0000/0001/5042/8135/...; s3fs anon listing of s3://stpubdata/tess/public/tid (111 entries: s0001..s0109 plus s1751); https://registry.opendata.aws/mast-tess/",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Data access layer: key = f\"tess/public/tid/s{sector:04d}/{t[0:4]}/{t[4:8]}/{t[8:12]}/{t[12:16]}/{filename}\" with t = f\"{tic:016d}\"; fetch from https://stpubdata.s3.amazonaws.com/<key>. Mirror the same key under data/raw/ so the local path matches the remote one.",
+  "detail": "Sizes seen: SPOC 2-min _lc.fits 2,039,040 B and _tp.fits 49,184,640 B (24x larger). Download target pixel files only for candidates that need pixel-level vetting. S3 Last-Modified for the sector 1 light curve is 2023-05-30, and its header shows DATA_REL=42, PROCVER=spoc-5.0.10-20200904. Reprocessing therefore replaces files under the same filename, so record ETag, DATA_REL and PROCVER in the manifest.",
+  "topic": "data",
+  "id": 28,
+  "verdict": {
+   "id": 28,
+   "status": "confirmed",
+   "source": "curl -I https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/tess2018206045859-s0001-0000000150428135-0120-s_lc.fits gives HTTP/2 307 with location https://stpubdata.s3.us-east-1.amazonaws.com/tess/public/tid/s0001/0000/0001/5042/8135/...; S3 HEAD: Last-Modified 30 May 2023, ETag cf2386e1..., 2,039,040 B; FITS header DATA_REL=42, PROCVER=spoc-5.0.10-20200904; s3fs anon ls tess/public/tid = 111 entries (s0001..s0109, s1751)"
+  }
+ },
+ {
+  "claim": "astroquery 0.4.12 turns cloud download on by default (conf.enable_cloud_dataset=True), but boto3 is not installed. Every download_file/download_products call therefore warns 'Please install the boto3 and botocore packages...' and falls back to MAST, which redirects to S3 anyway. lightkurve 2.6.0 can read s3:// paths directly through fsspec with anon=True; s3fs 2026.9.0 is installed as a lightkurve dependency.",
+  "source": ".venv/lib/python3.12/site-packages/astroquery/mast/__init__.py:32-35; .../astroquery/mast/observations.py:72-88,219-255,704-800; .../astroquery/mast/cloud.py:42-75 (bucket 'stpubdata', botocore.UNSIGNED); .../lightkurve/io/read.py:90-92 and io/generic.py:36-39; probe: Observations._ensure_cloud_access() emitted that warning; importlib find_spec('boto3') is None",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Do not route bulk downloads through astroquery. Use plain HTTPS GETs to S3, or s3fs with anon=True, which is already installed. If astroquery is used at all, call Observations.disable_cloud_dataset() so the warnings stop; installing boto3 is not needed.",
+  "detail": "lk.read('s3://stpubdata/tess/public/tid/...') streams the file without saving it locally. That suits a quick look, but the pipeline should save files to disk so runs are reproducible.",
+  "topic": "data",
+  "id": 29,
+  "verdict": {
+   "id": 29,
+   "status": "corrected",
+   "source": "astroquery/mast/__init__.py:32-35 (enable_cloud_dataset=True); observations.py:72-88 and 219-255 (internal enable catches the exception and calls warnings.warn(CloudAccessWarning)); cloud.py (bucket 'stpubdata', botocore.UNSIGNED); lightkurve/io/read.py:90-92 (s3:// opened with use_fsspec, anon=True); local test: 3 calls to Observations._ensure_cloud_access() under the 'default' warnings filter emitted 1 warning",
+   "correction": "Cloud init is retried on every call, but Python's default warnings filter shows the boto3 warning once per call site per process, not on every download. Everything else is confirmed."
+  }
+ },
+ {
+  "claim": "You can get a complete list of which stars have SPOC 2-min light curves in which sectors without one MAST query per star. MAST publishes a curl script per sector that lists every 2-min light-curve file, and MIT publishes the planned 2-min target list for each sector.",
+  "source": "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_ffi-tp-lc-dv.html; https://archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_1_lc.sh (3,130,143 B) and ..._100_lc.sh (2,558,646 B, 12,988 curl lines); https://tess.mit.edu/observations/target-lists/ and https://tess.mit.edu/public/target_lists/2m/all_targets_S001_v1.csv (585,057 B)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Build manifest/products.parquet by parsing all ~110 tesscurl_sector_{N}_lc.sh scripts (about 300 MB total, a one-time download) with the regex tess(\\d{13})-s(\\d{4})-(\\d{16})-(\\d{4})-s_lc\\.fits. That gives (tic, sector, filename) for every file that actually exists. Group by TIC and count sectors to rank multi-sector stars for the hunt.",
+  "detail": "Each script line looks like: curl -C - -L -o <file> https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/<file>. The 4-digit field before -s_lc changes across the mission (0120 in S1, 0302 in S100), so keep the full filename rather than rebuilding it. The MIT lists have columns TICID,Camera,CCD,Tmag,RA,Dec and cover S1-S113, but they list planned targets, not delivered files. Use them for a quick count; the curl scripts are the ground truth.",
+  "topic": "data",
+  "id": 30,
+  "verdict": {
+   "id": 30,
+   "status": "confirmed",
+   "source": "HEAD https://archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_1_lc.sh = 3,130,143 B; tesscurl_sector_100_lc.sh = 2,558,646 B, 12,988 curl lines, format 'curl -C - -L -o tess2026033082000-s0100-...-0302-s_lc.fits https://mast.stsci.edu/api/v0.1/Download/file/?uri=mast:TESS/product/...'; https://tess.mit.edu/public/target_lists/2m/all_targets_S001_v1.csv = 585,057 B"
+  }
+ },
+ {
+  "claim": "FFI light curves are needed for any star not on a 2-min list. lightkurve calls them author='TESS-SPOC' and author='QLP', both at exptime 1800/600/200 s. FFI cadence was 30 min in Cycles 1-2 (S1-26), 10 min in Cycles 3-4 (S27-55) and 200 s from Cycle 5 (S56 onward). Both cover stars down to Tmag 13.5.",
+  "source": "https://heasarc.gsfc.nasa.gov/docs/tess/data-products.html (30 min / 10 min / 200 s by cycle); https://archive.stsci.edu/hlsp/tess-spoc (Tmag<=13.5, all 2-min targets, H<=10, within 100 pc, max 10,000 targets per CCD, up to 160,000 per sector; Caldwell et al. 2020 RNAAS 4, 201); https://archive.stsci.edu/hlsp/qlp (Tmag<13.5; Huang et al. 2020a,b; Kunimoto et al. 2021, 2022); .../lightkurve/search.py:43-56,137 (sort priority SPOC=1, TESS-SPOC=2, QLP=3); probe author/exptime counts",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "The search engine (Rust) must accept non-uniform cadence across and within a star's sectors, and should model the transit shape blurred over the 1800 s exposure. A 30-min exposure smooths a 2-4 h single-transit ingress and egress. Use 2-min SPOC data when it exists, then TESS-SPOC, then QLP, and record which source each sector came from.",
+  "detail": "Sizes for TIC 150428135: TESS-SPOC lc 164,160 B (S1, 1800 s) and 1,128,960 B (S61, 200 s); TESS-SPOC tp 3,312,000 B (S1); QLP llc 80,640 B (S1) and 653,760 B (S61). Sector coverage for this star differs by product: QLP has 36 sectors, TESS-SPOC 29, SPOC 2-min 37. A likely reason is TESS-SPOC's 10,000-per-CCD cap in crowded CVZ fields (inferred, not confirmed). Using QLP to fill gaps adds sectors, and more sectors means more chances to catch a second transit.",
+  "topic": "data",
+  "id": 31,
+  "verdict": {
+   "id": 31,
+   "status": "confirmed",
+   "source": "https://archive.stsci.edu/hlsp/tess-spoc (Tmag<=13.5, all 2-min targets, H<=10, within 100 pc, max 10,000 per CCD, up to 160,000 per sector, 200 s from S56; Caldwell et al. 2020 RNAAS 4, 201); https://archive.stsci.edu/hlsp/qlp (Tmag<13.5); FFI cadence 30 min in C1-2, 10 min in C3-4, 200 s from C5 (S56)",
+   "correction": "The 10,000-per-CCD cap as the reason for missing TESS-SPOC sectors is still an inference. The file sizes were not re-measured."
+  }
+ },
+ {
+  "claim": "QLP files have traps when read with lightkurve 2.6.0. The default flux column is raw sap_flux, not detrended flux. The detrended columns are named kspsap_flux in S1-55 and det_flux in S56+. QLP's low-precision flag (2**12 in S1-55, 2**30 in S56+) is masked only by 'hard'/'hardest', not 'default'. QLP S74-79 were re-released as v02 after a timestamp correction.",
+  "source": ".venv/lib/python3.12/site-packages/lightkurve/io/qlp.py:12-80; https://archive.stsci.edu/hlsp/qlp (v02 re-release of Sectors 74-79 'after a timestamp correction'); product description at s3://stpubdata/mast/hlsp/qlp/hlsp_qlp_tess_ffi_all_tess_v1_data-prod-desc.pdf",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "For QLP, always pass flux_column explicitly and apply the low-precision bit yourself. Never use v01 files for S74-79: a timestamp error would shift a single transit, and for duo transits it would corrupt the inferred period.",
+  "detail": "lightkurve removes flagged cadences rather than masking them (io/tess.py:40-47, qlp.py). For comparison, SPOC S1 for TIC 150428135 has 20,076 FITS rows; lk.read with quality_bitmask='none' gives 19,261 (982 with NaN PDCSAP), and 'default' (bitmask 17087) and 'hard' (24319) both give 18,279. Read with 'none' and apply masks downstream, so every decision is recorded.",
+  "topic": "data",
+  "id": 32,
+  "verdict": {
+   "id": 32,
+   "status": "confirmed",
+   "source": "lightkurve/io/qlp.py:12-80 (default flux_column='sap_flux'; kspsap_* S1-55 and det_* S56+; 2**30 if SECTOR>=56 else 2**12, applied only for 'hard'/'hardest'; lc=lc[quality_mask]); io/tess.py:40-47 removes rows; utils.py HARD_BITMASK = 17087|64|1024|2048|4096 = 24319; local lk.read of the S1 SPOC file: none 19,261 (982 masked), default and hard 18,279; https://archive.stsci.edu/hlsp/qlp (S74-79 re-uploaded as v02 after an ephemeris/timestamp bug of up to about 3 min)"
+  }
+ },
+ {
+  "claim": "The S3 copies of the FFI products lag MAST. On 2026-12-22, s3://stpubdata/mast/hlsp/tess-spoc/ ends at s0081 and s3://stpubdata/mast/hlsp/qlp/ ends at s0098, but MAST HTTP already serves TESS-SPOC s0082-s0086 and QLP s0099-s0104. The SPOC 2-min copy (tess/public/tid) is current to s0109.",
+  "source": "s3fs anon listing 2026-12-22; HTTP 200 from https://archive.stsci.edu/hlsps/tess-spoc/s0086/ and https://archive.stsci.edu/hlsps/qlp/s0104/; https://registry.opendata.aws/mast-tess-spoc/ (says 'Monthly'); https://registry.opendata.aws/mast-qlp/ (says 'Hourly')",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Downloader rule: try S3 first and fall back to https://archive.stsci.edu/hlsps/<name>/<same relative path> on a 404. The two hosts use identical relative paths, verified for tess-spoc s0061 and qlp s0001.",
+  "detail": "Path patterns: TESS-SPOC is s{NNNN}/target/{t0:4}/{t4:8}/{t8:12}/{t12:16}/hlsp_tess-spoc_tess_phot_{tic16}-s{NNNN}_tess_v1_{lc|tp}.fits. QLP is s{NNNN}/{t0:4}/{t4:8}/{t8:12}/{t12:16}/hlsp_qlp_tess_ffi_s{NNNN}-{tic16}_tess_v01_llc.fits. Per-sector FFI target lists are on S3 at mast/hlsp/tess-spoc/target_lists/s00NN.csv (8.1-8.3 MB, '#TIC_ID,RA,DEC') and mast/hlsp/qlp/target_lists/s00NN.csv (9-29 MB). These are much smaller than the QLP bulk curl scripts (100-170 MB per sector).",
+  "topic": "data",
+  "id": 33,
+  "verdict": {
+   "id": 33,
+   "status": "confirmed",
+   "source": "s3fs anon ls on 2026-12-22: stpubdata/mast/hlsp/tess-spoc last s0081 (86 entries), mast/hlsp/qlp last s0098, tess/public/tid last s0109; target_lists tess-spoc s0079.csv 8,118,449 B, qlp s0097/s0098.csv 17.8/28.7 MB; HTTP 200 from https://archive.stsci.edu/hlsps/tess-spoc/s0086/ and https://archive.stsci.edu/hlsps/qlp/s0104/"
+  }
+ },
+ {
+  "claim": "MAST publishes no numeric rate limit. Its guidance is that limits depend on the number of concurrent users, to contact archive@stsci.edu about problems, and to request product lists in chunks of 5 observations and use curl_flag=True for large jobs. AWS documents S3 throughput of at least 5,500 GET/HEAD requests per second per prefix, so a laptop with a few parallel downloads is far below any S3 limit.",
+  "source": "https://archive.stsci.edu/large_requests.html; https://spacetelescope.github.io/mast_notebooks/notebooks/multi_mission/large_downloads/large_downloads.html (sz_chunk = 5, curl_flag=True); https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Run MAST API and catalog queries one at a time with backoff on 429/5xx. Download from S3 with 4-8 parallel requests (asyncio/aiohttp, both installed, or a thread pool), retry with exponential backoff, and make every fetch idempotent. Catalog snapshots (TOI, CTOI, Exoplanet Archive) should be fetched once per run and saved with a date.",
+  "detail": "The rough estimate of 0.74 s per 2 MB file comes from a single-stream probe. At 6 parallel requests, 50,000 sector files (about 50 GB) would take roughly 2-3 hours, limited by home bandwidth. The 5,500 GET/s figure is from AWS documentation and was not measured here.",
+  "topic": "data",
+  "id": 34,
+  "verdict": {
+   "id": 34,
+   "status": "confirmed",
+   "source": "https://archive.stsci.edu/large_requests.html ('Server limits can depend on the number of concurrent users and is hard to quantify'; contact archive@stsci.edu; no numeric rate limit); https://docs.aws.amazon.com/AmazonS3/latest/userguide/optimizing-performance.html (at least 5,500 GET/HEAD per second per prefix)",
+   "correction": "The MAST notebook's sz_chunk=5 and curl_flag=True were not re-checked. Download time arithmetic: 50,000 x 0.74 s / 6 streams is about 1.7 h, consistent with 2-3 h."
+  }
+ },
+ {
+  "claim": "TIC v8 stellar parameters can be fetched in bulk with astroquery.mast.Catalogs.query_criteria(catalog='Tic', ...), which returns 125 columns. A list of 500 IDs came back in 0.8 s. A cone with eclat in [-90,-88], Tmag 0-13.5 and objType='STAR' returned 3,681 stars in 18.6 s.",
+  "source": "Probe 2026-12-22; Stassun et al. 2019, AJ 158, 138 (arXiv:1905.10694) for TIC v8; returned version='20190415'",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Save catalogs/tic.parquet with ID, Tmag, Teff, e_Teff, logg, rad, e_rad, mass, rho, lumclass, contratio, numcont, disposition, duplicate_id, ra, dec, eclat, plx and splists. Drop rows whose disposition is set (ARTIFACT/DUPLICATE/SPLIT). Rows with null rad cannot give a planet radius and should be flagged, not guessed.",
+  "detail": "The SPOC light-curve headers already carry stellar parameters (HDU0: TICVER=8.1, TESSMAG, TEFF, LOGG, MH, RADIUS) and per-sector crowding and noise values (HDU1: CROWDSAP=0.9976, FLFRCSAP=0.848, CDPP0_5/1_0/2_0 = 490/354/254 ppm for TIC 150428135 S1). CROWDSAP describes the actual aperture in that sector, while TIC contratio is a generic estimate. Use CROWDSAP (for example, flag below 0.8) to catch diluted transits from blended eclipsing binaries. PDCSAP already corrects for crowding using CROWDSAP; SAP does not.",
+  "topic": "data",
+  "id": 35,
+  "verdict": {
+   "id": 35,
+   "status": "confirmed",
+   "source": "Local Catalogs.query_criteria(catalog='Tic', ID=[150428135]) returned 125 columns, version '20190415', eclat -86.96, in 0.9 s; cached S1 FITS header: TICVER=8.1, TESSMAG 10.91, TEFF 3494, LOGG 4.81, RADIUS 0.419, CROWDSAP 0.9976, FLFRCSAP 0.848, CDPP0_5/1_0/2_0 = 489.7/354.3/254.3 ppm",
+   "correction": "MH is present in the header but null for this star."
+  }
+ },
+ {
+  "claim": "The two TESS continuous viewing zones (CVZs) are about 24 degrees across, centred on the ecliptic poles (roughly |ecliptic latitude| >= 78 degrees). In the primary mission they were observed for 351 days. The southern CVZ lies next to the Large Magellanic Cloud (LMC) and is very crowded: 3,681 stars with Tmag<13.5 within 2 degrees of the south ecliptic pole, about 290 per square degree. TOI-700 (TIC 150428135, eclat -86.96) has 37 sectors of SPOC 2-min data.",
+  "source": "Search summary citing mission papers (Ricker et al. 2015, JATIS 1, 014003; https://arxiv.org/pdf/1807.11129) for 24 deg x 351 d; TIC probe; https://arxiv.org/abs/2606.13789 (COUNTESS I)",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Choose hunt targets by sector count from the manifest rather than an ecliptic-latitude cut alone; extended missions also revisited non-CVZ fields. Plan for blends in the southern CVZ: require CROWDSAP/contratio checks, and run centroid checks with target pixel files for candidates there.",
+  "detail": "Prior work: COUNTESS I (arXiv:2606.13789) searched 26,114 northern-CVZ FGKM stars with TESS-SPOC light curves, recovered 115 of 159 TOIs and found 10 new candidates with periods of 1.20-34.62 d. Long-period single and duo transits there are less well covered, but new candidates should still be cross-checked against COUNTESS. I did not confirm the exact 12-degree radius in Ricker 2015 itself.",
+  "topic": "data",
+  "id": 36,
+  "verdict": {
+   "id": 36,
+   "status": "confirmed",
+   "source": "COUNTESS I (https://arxiv.org/abs/2606.13789): northern CVZ, 26,114 FGKM stars searched with TESS-SPOC, 115 of 159 TOIs recovered, 10 new candidates at 1.20-34.62 d; astropy GeocentricTrueEcliptic gives TOI-700 lat -86.96 and LMC centre -85.35; 3,681/(pi x 2^2 deg^2) is about 293 per deg^2",
+   "correction": "The LMC (ecliptic latitude about -85.4) is inside the southern CVZ, about 4.6 deg from the pole, not just next to it. The 12-deg radius was not checked in Ricker 2015 itself."
+  }
+ },
+ {
+  "claim": "Single-transit candidates must be checked against the ExoFOP community-candidate (CTOI) list by TIC ID, not by period. The CTOI CSV (https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv) has 5,139 rows; 936 have a blank or zero period (mostly single-transit candidates) and 824 were promoted to TOIs.",
+  "source": "Fetched 2026-12-22. Columns include 'TIC ID','CTOI','Promoted to TOI','User Disposition','TFOPWG Disposition','Period (days)','Transit Epoch (BJD)','Depth ppm','Duration (hrs)'",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Before a candidate reaches the review page, match it by TIC ID against TOI plus CTOI, and against Exoplanet Archive pscomppars (4,830 planets). Show any match instead of presenting it as new. The blind test's 'no planet' group must also exclude CTOI hosts, or real planets will be scored as false positives. Save each catalog with its fetch date so the blind test can be reproduced.",
+  "detail": "Period-based matching fails for singles, because the known entry has no period and our candidate's period is only a lower limit.",
+  "topic": "data",
+  "id": 37,
+  "verdict": {
+   "id": 37,
+   "status": "confirmed",
+   "source": "Fetched https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv on 2026-12-22: 5,139 rows; 936 blank or zero 'Period (days)'; 824 non-empty 'Promoted to TOI'; columns include 'TIC ID','CTOI','Promoted to TOI','User Disposition','TFOPWG Disposition','Transit Epoch (BJD)','Period (days)','Depth ppm'"
+  }
+ },
+ {
+  "claim": "Recommended data strategy and cache layout (my synthesis): mirror the archive path structure on local disk, drive everything from a manifest, and treat lightkurve as a reader rather than a downloader. The disk has 179 GiB free.",
+  "source": "Synthesis of the findings above; df -h shows 179 GiB free on /System/Volumes/Data; hw.ncpu=8, 16 GiB RAM",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Layout under data/ (gitignored): raw/tess/public/tid/... (exact S3 keys), raw/hlsp/{tess-spoc,qlp}/... (exact relative paths), manifest/products.parquet (tic, sector, author, exptime_s, rel_path, bytes, etag, data_rel, procver, fetched_utc, source_host), catalogs/{tic,toi_YYYYMMDD,ctoi_YYYYMMDD,nea_pscomppars_YYYYMMDD}.parquet, derived/lc/{tic}.npz (sectors joined, quality-masked, normalized per sector: float64 time, float32 flux/err/centroids, int32 quality, uint8 author/cadence code; this is the input to the Rust search), derived/search/, derived/vet/. Set lk.conf.cache_dir to data/raw/lightkurve for ad-hoc use.",
+  "detail": "Budget: blind test of about 150 stars x about 10 sectors x 2 MB is about 3 GB. Hunt: about 2,000-3,000 multi-sector stars x about 25 sectors x 0.6-2 MB is roughly 30-100 GB. That fits, but keep target pixel files on demand only (49 MB per 2-min sector). Phases: (1) parse the curl scripts and FFI target lists into the manifest; (2) bulk-query the TIC for manifest stars; (3) download in parallel from S3 with MAST fallback; (4) build derived arrays once; (5) the Rust engine reads only derived/.",
+  "topic": "data",
+  "id": 38,
+  "verdict": {
+   "id": 38,
+   "status": "corrected",
+   "source": "df -h /System/Volumes/Data now: 168 GiB free; arithmetic on the claim's own numbers",
+   "correction": "The upper bound is about 150 GB, not 100: 3,000 stars x 25 sectors x 2 MB = 150 GB, and the low end 2,000 x 25 x 0.6 MB = 30 GB. Free space has already dropped from 179 to 168 GiB. A full 2-min-only hunt could nearly fill the disk, so cap it, or prefer the smaller QLP/TESS-SPOC files where they suffice, and keep TPFs on demand."
+  }
+ },
+ {
+  "claim": "ExoFOP now accepts community candidates (CTOIs) only after they are published in a peer-reviewed journal. As designed, the user cannot upload a candidate straight from this hunt. RNAAS (Research Notes of the AAS) is no longer a way around this: it stopped taking open-data transit-search candidate notes and has paused all new submissions.",
+  "source": "https://exofop.ipac.caltech.edu/tess/candidate_help.php (fetched 2026-12-22); https://exofop.ipac.caltech.edu/tess/templates/params_planet_YYYYMMDD_001.txt; https://journals.aas.org/news/rnaas-to-pause-new-submissions-until-january-2027/; https://tess.mit.edu/followup/apply-join-tfop/; https://tess.mit.edu/wp-content/uploads/TFOPWG_PublicationPolicyv17.pdf; CTOI table https://exofop.ipac.caltech.edu/tess/json/ctois.csv (downloaded and analyzed)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Replace the step 'user submits CTOI' with 'user sends a vetting dossier to a group that has upload rights, or writes a paper'. Options: (a) email exofop-support@ipac.caltech.edu before any upload attempt; (b) partner with the TESS Single Transit Planet Candidate (TSTPC) working group or Planet Hunters TESS; (c) apply for TFOP general membership, which needs no telescope; citizen scientists send 2-3 examples of their results; (d) write a refereed paper. Build the report as a standalone PDF/HTML dossier, not as an upload file.",
+  "detail": "Policy text on the guidelines page: 'ExoFOP will only allow upload of Community Candidates accepted and published in the refereed literature. The URL link to the paper must be provided.' Upload access needs a login plus approval through the 'Published Candidate Upload Request' form (pub_candidate_upload_request.php). The bulk template says '*paper = url of published paper for candidates - required for flag = newctoi'. ExoFOP also warns that RNAAS is no longer accepting notes that 'use open data and standard, open source, tools to find transits ... presenting them as potential planet candidates'; this hunt fits that description exactly. RNAAS paused all new submissions on 18 Dec 2026, reopening in January 2027. The CTOI table confirms enforcement: all 77 CTOIs created in 2026 without a paper link date from Jan-May 2026 (TSTPC, UBC and other teams), and all 1,175 created from Aug-Oct 2026 carry one. TFOP policy v17 (2 Mar 2020): whoever provided a cTOI should be invited as a co-author on its first publication, and an ExoFOP upload does not count as a refereed publication.",
+  "topic": "novelty",
+  "id": 39,
+  "verdict": {
+   "id": 39,
+   "status": "confirmed",
+   "source": "https://exofop.ipac.caltech.edu/tess/candidate_help.php (fetched 2026-12-22): 'ExoFOP will only allow upload of Community Candidates accepted and published in the refereed literature. The URL link to the paper must be provided.' The page links pub_candidate_upload_request.php and quotes the RNAAS 'use open data and standard, open source, tools to find transits' exclusion. Template line: '*paper = url of published paper for candidates - required for flag = newctoi'. https://journals.aas.org/news/rnaas-to-pause-new-submissions-until-january-2027/: pause from 18 Dec 2026, reopening January 2027. TFOP Publication Policy v17 (2 Mar 2020): invite the cTOI provider to co-author; 'Uploading to ExoFOP-TESS will not count as a refereed publication'. My CTOI CSV analysis: 1252 CTOIs created in 2026, 77 without a paper, all in months 1, 2, 3 and 5; all 1175 from Aug-Oct 2026 have one.",
+   "correction": "Nuance: the page still allows RNAAS if the detection and vetting method was previously published in a peer-reviewed journal and cited. In practice the open-data/open-tools exclusion and the current pause close that route for this project."
+  }
+ },
+ {
+  "claim": "The CTOI list is a direct CSV download (5,139 rows, 49 columns). Single- and duo-transit CTOIs leave the period blank (869 rows) or set it to 0 (67 rows). The TOI CSV marks single transits with Period = 0.0 (109 TOIs).",
+  "source": "https://exofop.ipac.caltech.edu/tess/json/ctois.csv (also /tess/json/ctois.pipe and /tess/json/ctois.tab, linked from https://exofop.ipac.caltech.edu/tess/view_ctoi.php); https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv; Guerrero et al. 2021 ApJS, doi:10.3847/1538-4365/abefe1, arXiv:2103.12538 Sec. 8.1/9.1",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Write one helper, has_period(p) = notna(p) and p > 0, and use it for both tables. Never divide by a period or build an ephemeris from 0 or NaN. When matching single-transit TOIs/CTOIs, match on epoch plus TIC, not on period. Store the TIC ID as int64 throughout.",
+  "detail": "Key CTOI columns: 'TIC ID', 'CTOI', 'Promoted to TOI', 'User Disposition' (PC 5089, FP 16, CP 1), 'TFOPWG Disposition', 'Transit Epoch (BJD)', 'Period (days)', 'Duration (hrs)', 'Depth ppm', 'Depth mmag', 'Paper', 'Notes', 'CTOI Created', 'User', 'Tag'. The TOI CSV (8,183 rows, 63 columns) also has a 'Previous CTOI' column. Of the 936 CTOIs with no period, 154 were promoted to TOI and 29 now have TFOPWG CP.",
+  "topic": "novelty",
+  "id": 40,
+  "verdict": {
+   "id": 40,
+   "status": "confirmed",
+   "source": "Fresh download of https://exofop.ipac.caltech.edu/tess/json/ctois.csv (2026-12-22): 5139 rows, 49 cols; User Disposition PC 5089, FP 16, CP 1, blank 33; Period blank 869, Period = 0 67; of those 936, 154 promoted to TOI and 29 TFOPWG CP. TOI CSV: 8183 rows, 63 cols, includes 'Previous CTOI'; 109 TOIs with Period = 0.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Disposition meanings. TFOPWG codes: PC = planetary candidate, APC = ambiguous planetary candidate, CP = confirmed planet (includes statistically validated planets without a mass), KP = known planet from a survey before TESS, FP = false positive, FA = false alarm. The separate 'TESS Disposition' is set by the TOI team at release: PC, EB, KP, CP, O, IS, V, FP.",
+  "source": "https://exoplanetarchive.ipac.caltech.edu/docs/API_TOI_columns.html (tfopwg_disp); https://tess.mit.edu/toi-releases/tess-exoplanet-vetter-tev-website/; Guerrero et al. 2021 arXiv:2103.12538 Sec. 9.1; crosstab computed from the downloaded TOI CSV",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Blind-test labels: positives = TFOPWG CP or KP. Negatives = TFOPWG FP (astrophysical, e.g. EB or nearby EB) and FA (noise or systematics); score these two separately, because FA tests rejection of systematics and FP tests EB rejection. Leave PC and APC out of the labeled set. Also leave out rows where TESS Disposition is EB but TFOPWG is APC or PC (11 + 3).",
+  "detail": "TESS Disposition counts: PC 6361, EB 700, KP 599, CP 428, O 51, IS 23, V 20, FP 1. In the crosstab, 685 TESS-EB TOIs became TFOPWG FP; all 23 IS (instrumental) and all 20 V (stellar variability) became FA; 488 TESS-PC became APC. In TEV terms: EB = eclipsing binary, V = stellar variability, IS = instrumental/systematic, O = other astrophysical.",
+  "topic": "novelty",
+  "id": 41,
+  "verdict": {
+   "id": 41,
+   "status": "confirmed",
+   "source": "https://exoplanetarchive.ipac.caltech.edu/docs/API_TOI_columns.html (tfopwg_disp codes). https://tess.mit.edu/toi-releases/tess-exoplanet-vetter-tev-website/ (PC, CP 'identified with TESS', KP 'identified prior to TESS', EB, V, IS 'instrumental noise/systematic', O 'other astrophysical'). Guerrero 2021 \u00a79 intro: 'The CP category includes planets with confirmed masses and statistically validated planets that do not yet have measured masses.' My crosstab of the TOI CSV: EB\u2192FP 685, IS\u2192FA 23/23, V\u2192FA 20/20, PC\u2192APC 488; TESS Disposition counts as stated.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "ExoFOP's duplicate rules: check every new candidate against existing CTOIs, the TOI list and confirmed planets. A signal whose period is close to the known period, or an integer multiple of it (2x, 3x, ...), on the same star is not a new candidate and goes in as an extra parameter set. ExoFOP returns a per-star JSON record for this check.",
+  "source": "https://exofop.ipac.caltech.edu/tess/candidate_help.php; https://exofop.ipac.caltech.edu/tess/target.php?id=150428135&json (tested)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Novelty gate for each event at time T: for every known ephemeris on the star (TOIs, CTOIs, planets in the NASA Exoplanet Archive), test whether T lies within about 3 sigma of a predicted transit for P, P/2, P/3, 2P and 3P. For a single-transit TOI/CTOI with no period, test whether T is within duration/2 of its epoch. Any match means not new. Run the final check on target.php?id=<TIC>&json.",
+  "detail": "The JSON top-level keys are: basic_info (incl. confirmed_planets, tic_contamination_ratio), coordinates, tois (fields include disp_tess, disp_tfop, notes), ctois, planet_parameters, stellar_parameters, stellar_companions, imaging, spectroscopy, time_series, files. Naming rule: TIC<id>.nn. Planet letters (b, c, ...) are not allowed until the planet is confirmed in refereed literature.",
+  "topic": "novelty",
+  "id": 42,
+  "verdict": {
+   "id": 42,
+   "status": "confirmed",
+   "source": "https://exofop.ipac.caltech.edu/tess/candidate_help.php: cross-check against existing candidates, the TOI list and confirmed planets; for a similar or integer-multiple (2x, 3x) period, add an additional parameter set instead of a new candidate; no lowercase letter until confirmed in refereed literature. Live https://exofop.ipac.caltech.edu/tess/target.php?id=150428135&json: keys and the basic_info and tois fields are as listed.",
+   "correction": "Incomplete list: the JSON also has 'magnitudes' and *_units keys (planet_units, stellar_units, stellar_companions_units, imaging_units, spectroscopy_units, time_series_units)."
+  }
+ },
+ {
+  "claim": "The ExoFOP bulk-upload format is pipe-delimited with 46 columns. A new candidate needs at least 2 of period, epoch and depth greater than 0. For the TOI team to consider promoting a CTOI, all four of period, epoch, depth and duration must be greater than 0. A single transit with no period therefore cannot be reviewed for promotion under the current rules.",
+  "source": "https://exofop.ipac.caltech.edu/tess/templates/params_planet_YYYYMMDD_001.txt; https://exofop.ipac.caltech.edu/tess/candidate_help.php",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Even though the user cannot upload now (finding 1), export a ready-to-use row per candidate for a collaborator. Fill target=TIC<id>.01, flag=newctoi, disp=PC, prop_period=0, notes of 120 characters or less (e.g. 'Duo: T1=..., dT=... d; aliases P=dT/n'), and every *_unc field. Epoch must be full BJD (above 2000000.0), not BTJD. For a duo transit, leave the period blank, as other duo submitters did, and put the separation and aliases in the notes.",
+  "detail": "Required columns (*): target, flag (newctoi or newparams), disp (blank, PC or FP; CP is not allowed for new candidates), tag (e.g. YYYYMMDD_username_description_nnnnn), prop_period (must be 0 for a new CTOI), paper, notes (max 120 characters). Header: target|flag|disp|discovery|candname|period|period_unc|epoch|epoch_unc|depth|depth_unc|duration|duration_unc|inc|...|tag|group|prop_period|paper|notes. Supporting files (e.g. a light curve with the fitted model) must be uploaded to the host star with the same tag, or 'candidates may be removed'. Precedent for duo transits: Hawthorn's 58 CTOIs and Planet Hunters CTOIs ('Two transits separated by ~757 d') left the period blank.",
+  "topic": "novelty",
+  "id": 43,
+  "verdict": {
+   "id": 43,
+   "status": "confirmed",
+   "source": "https://exofop.ipac.caltech.edu/tess/templates/params_planet_YYYYMMDD_001.txt: 46 pipe-delimited columns (header as stated); newctoi disp is blank, FP or PC; prop_period 'Must be 0 for new CTOIs'; notes maximum 120 characters; tag example YYYYMMDD_username_description_nnnnn. candidate_help.php: at least 2 of period, epoch and depth must be > 0; all four of period, epoch, depth and duration must be > 0 for TOI working-group consideration; supporting files need the same tag or 'candidates may be removed'. CTOI CSV: all 58 'hawthorn' CTOIs have a blank (NaN) period; CTOI 4843495.01 (eisner) note 'Two transits separated by ~757 d', period blank.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "TESS eclipsing binary catalogs. Prsa et al. 2022 (ApJS 258, 16) lists 4,584 EBs but covers only 2-minute-cadence targets from Sectors 1-26; it is a 1.9 MB CSV from MAST. Kostov et al. 2025 ('TESS Ten Thousand') adds 10,001 EBs from full-frame images (7,936 new), Sectors 1-82, Tmag < 15.",
+  "source": "https://archive.stsci.edu/hlsp/tess-ebs -> https://archive.stsci.edu/hlsps/tess-ebs/hlsp_tess-ebs_tess_lcf-ffi_s0001-s0026_tess_v1.0_cat.csv; VizieR J/ApJS/258/16/tess-ebs (bibcode 2022ApJS..258...16P, 4,584 rows confirmed via astroquery); arXiv:2110.13382; https://tessebs.villanova.edu/ (live DB, sectors up to 111, no bulk download link); Kostov et al. arXiv:2506.05631",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Cache the MAST CSV locally. Flag a candidate if its own TIC is in the catalog, or if any EB within about 2 arcmin (about 6 TESS pixels of 21 arcsec) has a predicted primary eclipse (bjd0 + n*period) or secondary eclipse (+ sec_pos * period) within duration/2 of the event. Because Prsa covers only 2-minute targets, also check Kostov 2025 and Gaia/VSX for stars observed only in full-frame images.",
+  "detail": "MAST CSV columns: tess_id (int), signal_id, ra, dec, pmra, pmdec, Tmag, bjd0 (BTJD), bjd0_uncert, period, period_uncert, morph_coeff, prim_width_pf, prim_depth_pf, prim_pos_pf, sec_width_pf, sec_depth_pf, sec_pos_pf (plus 2-Gaussian versions), sectors. On VizieR the TIC column is a zero-padded string (A10, e.g. '0185259483'), so cast it to int before joining. Kostov 2025 also lists about 900k unvetted neural-network hits; its machine-readable supplement location was not confirmed. Ephemeris matching for contamination (Coughlin et al. 2014, AJ 147, 119, arXiv:1401.1240) flagged 685 Kepler KOIs (12%) as false positives.",
+  "topic": "novelty",
+  "id": 44,
+  "verdict": {
+   "id": 44,
+   "status": "confirmed",
+   "source": "arXiv:2110.13382 abstract: 4584 EBs, Sectors 1-26, short cadence. The MAST HLSP CSV is 1,898,138 bytes, header tess_id, signal_id, date_added, date_modified, source, ra, dec, ..., bjd0 (e.g. 1544.16 BTJD), ..., sectors. VizieR J/ApJS/258/16/tess-ebs on the cfa mirror: TIC is A10, zero-padded ('0185259483'), bibcode 2022ApJS..258...16P. arXiv:2506.05631: 10,001 EBs, 7,936 new, Sectors 1-82, Tmag 15 limit, ~900,000 unvetted targets. arXiv:1401.1240: '685 Kepler Objects of Interest - 12% of all those analyzed - are false positives'.",
+   "correction": "Minor: the MAST CSV also has date_added, date_modified and source columns. I did not verify the tessebs.villanova.edu details."
+  }
+ },
+ {
+  "claim": "Gaia DR3 eclipsing binaries: the vari_eclipsing_binary table has 2,184,477 candidates (G up to 20, periods above 0.2 d, completeness 25-50%). The classifier label for eclipsing binaries is 'ECL'. In gaia_source, the non_single_star column is a bit flag: value 4 (bit 3) means eclipsing binary. TIC v8 stores the Gaia DR2 source_id, not the DR3 one.",
+  "source": "Mowlavi et al. 2023 A&A 674, A16, arXiv:2211.00929; https://gea.esac.esa.int/archive/documentation/GDR3/Gaia_archive/chap_datamodel/sec_dm_main_source_catalogue/ssec_dm_gaia_source.html; VizieR I/358/veb and I/358/vclassre (columns verified on the vizier.cfa.harvard.edu mirror); TIC query for 150428135: version 20190415, GAIA=5284517766615492736",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Flag a candidate if (non_single_star & 4) != 0, if its DR3 source_id is in vari_eclipsing_binary, or if vari_classifier_result Class == 'ECL'. Also record (non_single_star & 2) (spectroscopic binary), (non_single_star & 1) (astrometric binary) and phot_variable_flag == 'VARIABLE' as warnings. Convert DR2 IDs to DR3 with gaiadr3.dr2_neighbourhood, or by a cone match after propagating TIC positions (epoch 2000) to Gaia's epoch 2016.0 with proper motion.",
+  "detail": "I/358/veb columns: Source (DR3 source_id), Rank (global_ranking, 0-1), Freq (orbital frequency, so P = 1/Freq), TimeRef (JD-2455197.5), Gaussian and cosine model terms. Hawthorn et al. 2024 report Gaia NSS with their own code ('3 denotes an eclipsing binary'); the raw Gaia column is a 3-bit flag, so test it bitwise rather than with == 3.",
+  "topic": "novelty",
+  "id": 45,
+  "verdict": {
+   "id": 45,
+   "status": "confirmed",
+   "source": "arXiv:2211.00929 abstract: 2,184,477 sources, G up to 20, periods > 0.2 d, completeness 25-50%. Gaia DR3 gaia_source datamodel: non_single_star has 3 bits (bit 1 astrometric, bit 2 spectroscopic, bit 3 eclipsing), so value & 4 means eclipsing. VizieR I/358/veb: Source, SolID, Rank (global_ranking 0-1), TimeRef (JD-2455197.5), Freq. I/358/vclassre returns Class 'ECL'. Hawthorn 2024 text: '0 denotes a good ... 3 denotes an eclipsing binary'. My TIC query: version 20190415, GAIA 5284517766615492736 (a DR2 ID).",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "The AAVSO International Variable Star Index (VSX) on VizieR is B/vsx/vsx, version 2026-10-18. A VSX match does not by itself mean an eclipsing binary: VSX also lists exoplanet transits with Type 'EP' (e.g. WASP-136, HATS-34).",
+  "source": "VizieR B/vsx/vsx via https://vizier.cfa.harvard.edu/viz-bin/asu-tsv?-source=B/vsx/vsx (column metadata and a Type=EP* query run 2026-12-22)",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Parse the Type string. Treat types starting with E (EA/EB/EW/E/ELL) as EB hits, EP as a known planet, and other variable types as variability warnings. Run a cone search of about 2 arcmin, not only the target position, and ephemeris-match with Period and Epoch. VSX epochs are HJD, so convert them.",
+  "detail": "Columns: OID, Name, V (variability flag), RAJ2000, DEJ2000, Type, max, min, Epoch (HJD), Period (d), Sp. The EA/EB/EW/ELL meanings follow GCVS conventions; the AAVSO types page returned 403, so those were not re-verified today.",
+  "topic": "novelty",
+  "id": 46,
+  "verdict": {
+   "id": 46,
+   "status": "confirmed",
+   "source": "VizieR cfa mirror, B/vsx/vsx header: 'Variable Star indeX, Version 2026-10-18' (publication_date 2026-10-19). Columns: OID, Name, V, RAJ2000, DEJ2000, Type, max, min, Epoch ('Epoch of maximum or minimum (HJD)'), Period, Sp. A Type=EP* query returned WASP-136 (EP), HATS-34 (EP), WASP-96 (EP) and HIP 65A (EP+BY).",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "In the NASA Exoplanet Archive, pscomppars has 6,488 planets. 1,347 of them have a TIC ID and tran_flag=0 (non-transiting, e.g. found by radial velocity), and 311 have no TIC ID at all. The TAP tic_id field is a string such as 'TIC 207778235', while the TOI and CTOI CSVs use integers.",
+  "source": "TAP queries against https://exoplanetarchive.ipac.caltech.edu/TAP/sync (2026-12-22); table list at https://exoplanetarchive.ipac.caltech.edu/docs/TAP/usingTAP.html",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "For novelty, do not filter on tran_flag=1: a lone transit on a star with a known RV planet may be that planet transiting, which is a notable result but not a new planet. Strip the 'TIC ' prefix and cast to int before joining. Cone-match hosts with no TIC ID by ra/dec. Also check the toi, cumulative (KOI) and k2pandc tables.",
+  "detail": "The planet list used for the blind test (tran_flag=1, tic_id not null, 4,830 planets) is right for labels, but too narrow for the novelty check.",
+  "topic": "novelty",
+  "id": 47,
+  "verdict": {
+   "id": 47,
+   "status": "confirmed",
+   "source": "My TAP queries on https://exoplanetarchive.ipac.caltech.edu/TAP/sync (2026-12-22): pscomppars count 6488; tran_flag=0 with tic_id not null 1347; tic_id null 311; tran_flag=1 with tic_id not null 4830; tic_id values like 'TIC 207778235' (HD 120056 b).",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Check whether SPOC already flagged the signal as a Threshold Crossing Event (TCE). SPOC publishes TCE statistics as bulk CSVs for single sectors 1-109 and for multi-sector runs such as 1-96. Many past CTOIs matched TCEs that had been wrongly ruled out at triage, including single transits misclassified as EBs.",
+  "source": "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html (page modified 2026-12-11); header of https://archive.stsci.edu/missions/tess/catalogs/tce/tess2026278012106-s0109-s0109_dvr-tcestats.csv; Guerrero et al. 2021 Sec. 8.4",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Load the multi-sector and per-sector TCE CSVs, join on ticid, and ephemeris-match each event against tce_time0bt (BTJD) and tce_period. If a TCE exists, cite its Data Validation (DV) report in the dossier and answer any false-positive diagnostics it raised. This is novelty context ('SPOC TCE, never made a TOI'), not a disqualifier.",
+  "detail": "Columns: tceid, ticid, tce_plnt_num, sectors, tce_period, tce_time0bt, tce_time0, tce_depth, tce_duration, tce_num_transits, tce_model_snr, tce_prad, tce_ntoi, ... Guerrero et al. 2021: about 40% of the 841 Prime Mission CTOIs matched TCEs on the TESS Exoplanet Vetter (TEV); 169 were promoted to TOIs, 106 of them recovered from TCEs 'mistakenly ruled out in pre-vetting triage'.",
+  "topic": "novelty",
+  "id": 48,
+  "verdict": {
+   "id": 48,
+   "status": "confirmed",
+   "source": "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html ('Last Modified: Dec 11, 2026'): 109 single-sector tcestats files (s0001 to s0109) plus multi-sector runs such as s0001-s0096, s0001-s0092, s0014-s0086 and s0002-s0072. The s0109 header includes tceid, ticid, tce_plnt_num, sectors, tce_period, tce_time0bt, tce_time0, tce_depth, tce_duration, tce_num_transits, tce_model_snr, tce_prad and tce_ntoi. Guerrero 2021 \u00a78.4: ~40% of 841 CTOIs matched TEV TCEs; 169 promoted, 106 'recovered from TCEs mistakenly ruled out in pre-vetting triage'; single-transit CTOIs 'sometimes mistakenly classified in triage as EB events'.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Two published single/duo-transit samples exist, and most of their candidates already appear in the CTOI table under the submitters' user names. Planet Hunters TESS (Eisner et al. 2021) found 90 candidates, 73 of them single transits. Hawthorn et al. 2024 found 85 duo transits (60 new) and uploaded 58 as CTOIs. The TSTPC working group has also uploaded single transits.",
+  "source": "Eisner et al. 2021 MNRAS 501, 4669, arXiv:2011.13944 (doi:10.1093/mnras/staa3739); Hawthorn et al. 2024 MNRAS 528, 1841, arXiv:2310.17268; CTOI CSV user counts",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "The TOI and CTOI union covers most published single/duo candidates. Also load the papers' candidate tables (e.g. Hawthorn Table A1) as a static 'published, not uploaded' list. Use Hawthorn's numbers as a realism check: only about 1% of raw duo detections survived vetting.",
+  "detail": "Eisner 2021 covered Sectors 1-26 with more than 22,000 volunteers; user 'eisner' has 182 CTOIs (2020-01 to 2024-05), 130 with blank or 0 period. Hawthorn 2024 searched Cycle 1 + Cycle 3 SPOC full-frame image light curves, Tmag 8-14, depths 0.1-1.8%, durations 2-10 h, P > ~20 d; user 'hawthorn' made 58 CTOIs, all created 2023-11-24, all with blank period. TSTPC working group: user 'essack' 146 CTOIs plus 'skinner', notes 'single transit event from the TSTPC working group'. Other large submitters: montalto (DIAmante) 1,076 and lafargamagro 1,173 (RAVEN, 2026, with paper links).",
+  "topic": "novelty",
+  "id": 49,
+  "verdict": {
+   "id": 49,
+   "status": "confirmed",
+   "source": "Eisner et al. 2021 abstract (arXiv:2011.13944): 90 candidates, 73 single transits, Sectors 1-26, 22,341 registered volunteers. Hawthorn et al. 2024 (arXiv:2310.17268) abstract: 85 duotransits (25 known, 60 new), 8 < Tmag < 14, depths 0.1-1.8%, durations 2-10 h, P > ~20 d, Cycle 1 + Cycle 3 SPOC FFI light curves. My CTOI CSV counts: eisner 182 (2020-01-16 to 2024-05-02, 130 blank/0 period); hawthorn 58, all created 2023-11-24, all blank; essack 146 ('single transit event from the TSTPC working group'); skinner 17; montalto 1076; lafargamagro 1173 (all 2026-08-27, all with Paper).",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "What reviewers expect for a credible single/duo-transit candidate, from Hawthorn et al. 2024 Sec. 3.2: their search found 9,718 duo candidates; visual inspection cut that to 736; full vetting left 85. Vetting rejected 170 asteroids, 384 EBs, 58 blended EBs and 39 systematics. LATTE, the Planet Hunters TESS vetting tool, produces a standard set of diagnostic plots.",
+  "source": "arXiv:2310.17268 Sec. 3.2-3.3 and 4.4; https://github.com/noraeisner/LATTE README",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Each candidate's review page and dossier must include: (1) the full multi-sector PDCSAP and SAP light curves with events, momentum dumps and quality flags marked; (2) a zoom on each event with the fitted model; (3) SAP_BKG around each event (asteroids show as background spikes and asymmetric dips); (4) mom_centr1/2 centroid time series; (5) an in-transit vs out-of-transit difference image with Gaia stars overlaid; (6) per-pixel light curves and a two-aperture depth test; (7) light curves of nearest neighbors; (8) a secondary-eclipse search at each allowed alias; (9) for duos, depth and shape consistency between the two events; (10) a period posterior or list of allowed aliases, e.g. from MonoTools; (11) any DV report findings.",
+  "detail": "Hawthorn's rejection criteria: fitted companion radius > 2 R_J (about 22 R_Earth) means EB; any visible secondary eclipse means EB; depth differences between cycles are rejected unless small and sector-dependent (2 ppt or less, attributed to aperture dilution). Blends were checked with neighbor light curves, centroid offsets and pixel-level target pixel files. They also confirmed that detrending (PDCSAP vs SAP, and their own flattening) did not distort the event, and checked the unflagged light curve for extra events. Known asteroid false positives among earlier candidates: TOI-4312 and CTOIs on TIC 152070435 and TIC 275180352.",
+  "topic": "novelty",
+  "id": 50,
+  "verdict": {
+   "id": 50,
+   "status": "confirmed",
+   "source": "arXiv:2310.17268 \u00a73.2-3.3: 9718 duotransit candidates, 736 after visual inspection, then 85; 170 asteroids, 384 EBs, 58 blends, 39 systematics; > 2 R_J (~22 R\u2295) treated as EB; sector-dependent depth differences \u2272 2 ppt tolerated; PDCSAP, SAP and pre-flattened checks; unflagged SPOC light curve inspected; asteroid FPs TOI-4312 (TIC 251086776), TIC 152070435 and TIC 275180352. Eisner 2021 \u00a75 describes LATTE's standard diagnostic plots.",
+   "correction": ""
+  }
+ },
+ {
+  "claim": "Each catalog uses a different time zero-point: ExoFOP epochs are full BJD, lightkurve, SPOC TCE tce_time0bt and Prsa bjd0 use BTJD (BJD - 2457000), Gaia veb TimeRef is JD - 2455197.5, and VSX epochs are HJD. Separately, several catalog services were failing on 2026-12-22, and the astroquery VizieR client returns only 50 rows by default.",
+  "source": ".venv/lib/python3.12/site-packages/lightkurve/time.py lines 31-43 (BTJD epoch 2457000); .venv/lib/python3.12/site-packages/astroquery/vizier/__init__.py lines 25-45 (servers_list, row_limit default 50); live requests on 2026-12-22",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Convert every epoch to full BJD_TDB in one function before any ephemeris match; an offset mistake silently turns a known EB into a 'new' candidate. Use Vizier(row_limit=-1, vizier_server='vizier.cfa.harvard.edu'), cache all catalogs on disk (TOI CSV, CTOI CSV 1.7 MB, Prsa CSV 1.9 MB, TCE CSVs), and fall back to mirrors on failure.",
+  "detail": "Service status on 2026-12-22: vizier.cds.unistra.fr returned 404 'Page unavailable' (including the votable endpoint astroquery uses); SIMBAD TAP at cds.unistra.fr returned 404 and simbad.harvard.edu timed out; the Gaia TAP returned 503 ('maximum number of synchronous queued jobs (150) reached'); the vizier.cfa.harvard.edu mirror worked. astroquery 0.4.12 is installed.",
+  "topic": "novelty",
+  "id": 51,
+  "verdict": {
+   "id": 51,
+   "status": "confirmed",
+   "source": ".venv/lib/python3.12/site-packages/lightkurve/time.py (TimeBTJD epoch_val = 2457000, TDB). .venv/lib/python3.12/site-packages/astroquery/vizier/__init__.py (servers_list with vizier.cds.unistra.fr first; row_limit default 50); astroquery 0.4.12. Data: CTOI epochs like 2458596.96, Prsa bjd0 1544.16, TCE tce_time0bt, Gaia veb TimeRef JD-2455197.5, VSX Epoch HJD. My status check on 2026-12-22: vizier.cds.unistra.fr votable 404, simbad.cds.unistra.fr sim-tap 404, Gaia TAP 200.",
+   "correction": "The Gaia TAP outage was transient: it answered 200 on re-check. The CDS VizieR and SIMBAD endpoints were still returning 404."
+  }
+ },
+ {
+  "claim": "Recommended novelty check, run in this order, and the matching report contents.",
+  "source": "Synthesis of the sources above: ExoFOP candidate_help.php, TOI/CTOI CSVs, NASA Exoplanet Archive TAP, MAST TCE bulk files, MAST tess-ebs HLSP, VizieR I/358 and B/vsx, Hawthorn et al. 2024, Guerrero et al. 2021",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Steps 1-6 assign each candidate one of: NEW, KNOWN-PLANET, KNOWN-CANDIDATE, KNOWN-EB/FP, or NEW-BUT-TCE-EXISTS. Only NEW and NEW-BUT-TCE-EXISTS candidates reach the review page.",
+  "detail": "(1) Same TIC: TOI CSV (any disposition; TESS-EB or TFOPWG FP/FA means already rejected), CTOI CSV, pscomppars (any tran_flag), the per-star ExoFOP JSON. (2) Ephemeris consistency with every known period P on the star, including P/n and n*P (ExoFOP's duplicate rule). (3) SPOC TCE join on ticid plus epoch match. (4) EB/variability: Prsa 2022 and Kostov 2025 by TIC; Gaia DR3 non_single_star & 4, vari_eclipsing_binary, Class 'ECL'; VSX Type. (5) Cone search of about 2 arcmin in the same catalogs, ephemeris-matching neighbor EBs (Coughlin 2014 method). (6) Literature lists (Eisner 2021, Hawthorn 2024 tables). Report: identity (TIC, Gaia DR3 ID, Tmag, TIC contratio, Teff/R*/M*, RUWE, NSS flags); the novelty table with each catalog's version and query date; per-event table (T0 in full BJD_TDB with uncertainty, depth in ppm, duration in hours, signal-to-noise, sector/camera/CCD, cadence); for duos, the separation and surviving aliases P = separation/n; the diagnostic plots from the previous finding; an ExoFOP-format parameter row; and notes of 120 characters or less.",
+  "topic": "novelty",
+  "id": 52,
+  "verdict": {
+   "id": 52,
+   "status": "confirmed",
+   "source": "A synthesis. Each part matches a source checked above: ExoFOP candidate_help.php duplicate and integer-multiple rule, TOI/CTOI CSVs, pscomppars counts, MAST TCE files (ticid, tce_time0bt), Prsa/Kostov EB catalogs, Gaia non_single_star bit 3 (value 4) and veb/ECL, VSX Type, Coughlin 2014 ephemeris matching, the Eisner/Hawthorn lists, and the template's 120-character notes limit.",
+   "correction": "Add Guerrero 2021's 109 period-0 single-transit TOIs to step 1. A single can already be a TOI, and matching on period alone will miss it, so match on TIC plus epoch."
+  }
+ },
+ {
+  "claim": "Use pyo3 0.30.1, numpy (rust-numpy) 0.30.0 and rayon 1.12.0, and upgrade pyo3 and numpy together. numpy 0.30.0 requires pyo3 ^0.30.0, and pyo3-ffi declares `links = \"python\"`, so a pyo3 minor-version mismatch fails cargo dependency resolution and the build stops.",
+  "source": "crates.io API: https://crates.io/api/v1/crates/pyo3, https://crates.io/api/v1/crates/numpy, https://crates.io/api/v1/crates/rayon, https://crates.io/api/v1/crates/numpy/0.30.0/dependencies ; https://docs.rs/crate/pyo3-ffi/0.30.1/source/Cargo.toml.orig ; https://github.com/PyO3/rust-numpy/blob/main/CHANGELOG.md",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Cargo.toml: `[lib] name=\"_core\", crate-type=[\"cdylib\",\"rlib\"]`; `pyo3 = \"0.30.1\"`, `numpy = \"0.30.0\"`, `rayon = \"1.12\"`; `[profile.release] lto=\"fat\", codegen-units=1` (keep the default panic=unwind). Change the pyo3 and numpy versions in the same commit every time.",
+  "detail": "Versions checked on crates.io: pyo3 0.30.1 (2026-10-14, MSRV 1.85); numpy 0.30.0 (2026-10-15, MSRV 1.85, edition 2024, drops Python 3.8, needs ndarray >=0.15,<=0.17); rayon 1.12.0 (2026-04-14, MSRV 1.80). Installed rustc 1.100.0 and maturin 1.17.0 meet all of these. Since rust-numpy 0.29 the NumPy C-API binding targets ABI v2 and stays runtime-compatible down to API v1.15, so the installed numpy 2.5.5 is supported. PyO3 renames that matter when reading older examples: since 0.26 `allow_threads` is `detach` and `with_gil` is `attach`; since 0.27 `downcast` is `cast`; since 0.28 `#[pymodule]` declares free-threading support by default (irrelevant on GIL CPython 3.12).",
+  "topic": "rust",
+  "id": 53,
+  "verdict": {
+   "id": 53,
+   "status": "confirmed",
+   "source": "crates.io API: pyo3 0.30.1 (2026-10-14, rust_version 1.85), numpy 0.30.0 (2026-10-15, 1.85; deps pyo3 ^0.30.0, ndarray >=0.15,<=0.17), rayon 1.12.0 (2026-04-14, 1.80); pyo3-ffi 0.30.1 Cargo.toml.orig links=\"python\"; rust-numpy CHANGELOG v0.29.0 (ABI v2, runtime-compatible to API v1.15), v0.30.0 (drops Python 3.8, edition 2024); https://pyo3.rs/v0.30.1/migration.html (detach/attach in 0.26, cast in 0.27, free-threaded default in 0.28)"
+  }
+ },
+ {
+  "claim": "`uv init --build-backend maturin` (uv 0.14.0 on this machine) still generates `pyo3 = { version = \"0.28.2\", features = [\"extension-module\", \"abi3-py39\"] }`. That feature is marked `# deprecated` in pyo3-ffi 0.30.1, and maturin >= 1.9.4 sets PYO3_BUILD_EXTENSION_MODULE itself.",
+  "source": "Local probe: `uv init --build-backend maturin --no-workspace --vcs none` run in the scratchpad (since deleted); https://pyo3.rs/v0.30.1/building-and-distribution.html ; https://docs.rs/crate/pyo3-ffi/0.30.1/source/Cargo.toml.orig",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "After scaffolding, change the template to plain `pyo3 = \"0.30.1\"` with no extension-module feature and no abi3. This build only needs to run locally on cp312. Then `cargo test` can link libpython (set PYO3_PYTHON=.venv/bin/python) and Rust-only kernel tests and benchmarks work.",
+  "detail": "The PyO3 0.30.1 guide says \"Projects are encouraged to migrate off the feature\". It also warns that the extension-module feature makes `cargo test` fail on macOS unless run with `--no-default-features`, and that \"`maturin >= 1.9.4` and `setuptools-rust >= 1.12` will set this for you automatically\". The installed maturin is 1.17.0. The abi3-py39 default only matters for distributing wheels.",
+  "topic": "rust",
+  "id": 54,
+  "verdict": {
+   "id": 54,
+   "status": "confirmed",
+   "source": "uv 0.14.0 `uv init --build-backend maturin --no-workspace --vcs none` run in the scratchpad: pyo3 = { version = \"0.28.2\", features = [\"extension-module\", \"abi3-py39\"] }; pyo3-ffi 0.30.1 Cargo.toml.orig '# deprecated' above extension-module; https://pyo3.rs/v0.30.1/building-and-distribution.html quotes on migrating off, the macOS cargo test problem, and maturin>=1.9.4; maturin --version 1.17.0"
+  }
+ },
+ {
+  "claim": "Recommended mixed layout, taken from the uv 0.14.0 maturin template checked locally: Cargo.toml at the root, Rust in src/lib.rs, Python in src/<pkg>/, `[tool.maturin] module-name=\"<pkg>._core\"`, `python-packages=[\"<pkg>\"]`, `python-source=\"src\"`, and `[tool.uv] cache-keys` covering pyproject.toml, src/**/*.rs, Cargo.toml and Cargo.lock. Without those cache keys, `uv run` and `uv sync` never rebuild after a Rust edit.",
+  "source": "Local uv template output (pyproject.toml/Cargo.toml/src/lib.rs); https://www.maturin.rs/project_layout.html ; https://docs.astral.sh/uv/concepts/cache/ ; pyproject.toml",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "pyproject.toml currently has no [build-system], so it is a virtual project. Add `[build-system] requires=[\"maturin>=1.17,<2\"] build-backend=\"maturin\"` plus the [tool.maturin] and [tool.uv] cache-keys blocks above. Layout: src/lib.rs holds only the PyO3 bindings; src/kernels/{single.rs,bls.rs} are pure Rust over &[f64] with no pyo3 imports, tested with cargo test and benchmarked with criterion; src/exoplanets/{__init__.py,_core.pyi,search.py} hold the Python wrappers (input cleaning, then calls into _core); tests/test_parity.py compares against astropy and TLS.",
+  "detail": "Generated template: `[tool.uv] cache-keys = [{ file = \"pyproject.toml\" }, { file = \"src/**/*.rs\" }, { file = \"Cargo.toml\" }, { file = \"Cargo.lock\" }]`; build-system `maturin>=1.0,<2.0`; Cargo `[lib] name = \"_core\"`, `crate-type = [\"cdylib\"]`; lib.rs uses the declarative `#[pymodule] mod _core { #[pyfunction] fn ... }` form. uv docs: setting cache-keys replaces the defaults, so pyproject.toml must stay in the list. By default uv only rebuilds a local package when pyproject.toml, setup.py or setup.cfg changes. Escape hatches: `--reinstall` or `tool.uv.reinstall-package`. Adding \"rlib\" to crate-type lets cargo test and criterion link the kernels directly.",
+  "topic": "rust",
+  "id": 55,
+  "verdict": {
+   "id": 55,
+   "status": "confirmed",
+   "source": "Same uv 0.14.0 template output: [tool.maturin] module-name='demo._core', python-packages=['demo'], python-source='src'; [tool.uv] cache-keys = pyproject.toml, src/**/*.rs, Cargo.toml, Cargo.lock; build-system maturin>=1.0,<2.0; [lib] name='_core', crate-type=['cdylib']; lib.rs uses `#[pymodule] mod _core`; edition 2024"
+  }
+ },
+ {
+  "claim": "`maturin develop` builds in debug mode unless `-r/--release` is passed; `maturin pep517 build-wheel`, which `uv sync` uses, has no --release flag and builds release. Measured on this M1 Pro, debug builds are 4.9-6.4x slower, which makes a debug Rust BLS about 4.8x slower than astropy.",
+  "source": "`.venv/bin/maturin develop --help` (\"-r, --release  Pass --release to cargo\") and `maturin pep517 build-wheel --help`; https://www.maturin.rs/local_development.html ; benchmark /private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs built at opt-level 3 and opt-level 0",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Iterate with `uv run --no-sync maturin develop --uv -r`, or skip maturin develop and let `uv run` rebuild a release build through cache-keys. Plain `uv run maturin develop` first syncs a release build, then overwrites it with a debug one. Export `DEBUG_BUILD = cfg!(debug_assertions)` from `_core` and make the benchmark and blind-test scripts refuse to run when it is True. Skip `-C target-cpu=native`: on this machine `rustc --print cfg` lists the same 28 target features with and without it.",
+  "detail": "Same code, N=649,647 points: single-transit sweep took 1.119 s in debug vs 0.176 s in release (6.4x). BLS took 11.66 vs 2.40 ms/period for P=1-10 d (4.9x) and 14.73 vs 2.65 ms/period for P=50-60 d (5.6x). Astropy's C BLS takes 2.45 ms/period on the same data.",
+  "topic": "rust",
+  "id": 56,
+  "verdict": {
+   "id": 56,
+   "status": "corrected",
+   "source": "`maturin develop --help` ('-r, --release  Pass --release to cargo'); https://www.maturin.rs/local_development.html ('debug mode by default'); `maturin pep517 build-wheel --help` has --profile but no --release; re-ran the scratchpad rbench/main.rs at opt-level 0 vs 3",
+   "correction": "The re-run gave debug/release slowdowns of 5.1x (single-transit sweep), 3.4x (BLS P=1-10 d) and 3.3x (BLS P=50-60 d), against the claimed 6.4x, 4.9x and 5.6x. The machine had a load average of 11-14 at the time. Say 'roughly 3-6x'. Debug BLS is then about 3.4-4.8x slower than astropy. The advice to always build with --release stands. The claim that PEP 517 builds default to release was not confirmed from the docs page."
+  }
+ },
+ {
+  "claim": "lightkurve SPOC flux and flux_err come back as astropy MaskedNDArray with big-endian float32 dtype ('>f4'); time is native float64. MaskedNDArray is an ndarray subclass, so passing it to rust-numpy would read the raw buffer and ignore the mask. A '>f4' array is rejected by PyReadonlyArray1<f64> extraction. np.asarray() keeps '>f4'.",
+  "source": "Probe on ~/.cache/lightkurve/mastDownload/TESS/tess2018206045859-s0001-0000000150428135-0120-s/tess2018206045859-s0001-0000000150428135-0120-s_lc.fits via `uv run python -I`; https://docs.rs/numpy/0.30.0/numpy/borrow/struct.PyReadonlyArray.html (as_slice -> Result<&[T], AsSliceError>, contiguous only); rust-numpy CHANGELOG 0.30.0 (#562 dtype-mismatch error), 0.28.0 (#525 misaligned as_slice fix)",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "The Python wrapper must always call `np.ascontiguousarray(a.filled(np.nan) if hasattr(a, 'filled') else a, dtype=np.float64)` before calling _core, then apply the finite mask. This is zero-copy when the array is already C-contiguous native f64 (checked: `np.ascontiguousarray(a, dtype=np.float64) is a` returns True). It copies and byte-swaps only '>f4' or strided input, about 5 MB per 650k points.",
+  "detail": "Raw FITS sector 1: 20,076 rows, TIME is FITS format 'D' (f8) with 815 NaN, PDCSAP_FLUX is 'E' (f4) with 1,797 NaN. lk.read with quality_bitmask='none' gives 19,261 rows, 982 masked and NaN flux. With 'default' or 'hard' it gives 18,279 rows and 0 NaN. In this file the masked values are NaN underneath, but nothing guarantees that in general, so fill with NaN before filtering. Arrays from lk.read were C-contiguous and aligned.",
+  "topic": "rust",
+  "id": 57,
+  "verdict": {
+   "id": 57,
+   "status": "confirmed",
+   "source": "Local probe on the cached S1 file: TIME 'D', PDCSAP_FLUX 'E', 20,076 rows, 815 NaN time, 1,797 NaN flux; lk.read 'none' gives 19,261 with 982 masked; flux type MaskedQuantity (MRO includes Quantity and MaskedNDArray, isinstance ndarray True), dtype '>f4', np.asarray dtype '>f4', time float64, C-contiguous; rust-numpy CHANGELOG 0.30.0 #562 and 0.28.0 #525"
+  }
+ },
+ {
+  "claim": "A single NaN wipes out the search with no warning. Astropy BoxLeastSquares with one NaN in y (or in dy) returned 0 finite power values out of 2,000 periods. In a prefix-sum kernel, a NaN at index k makes every window after k NaN, and `snr > best` is false for NaN, so real transits there are missed silently.",
+  "source": "Probe: astropy BoxLeastSquares on 5,000 synthetic points with an injected 5-d box (clean best P=5.0015; one NaN in y gives 0/2000 finite; one NaN in dy gives 0/2000); .venv/lib/python3.12/site-packages/transitleastsquares/helpers.py:31 (cleaned_array); https://docs.rs/pyo3/0.30.1/pyo3/panic/struct.PanicException.html",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Do this in two layers. Python keeps `m = isfinite(t) & isfinite(y) & isfinite(dy) & (dy > 0)`, the same rule as TLS cleaned_array, which also requires y > 0 for normalised flux. Rust checks again in O(N) before detaching: all values finite, ivar > 0, t non-decreasing (the two-pointer sweep needs sorted time), N >= 2, max(duration) < min(period) for BLS. On failure it returns `PyValueError::new_err(...)` and never panics. A Rust panic becomes PanicException, which derives from BaseException and gets past `except Exception` in the batch driver.",
+  "detail": "Astropy's power() subtracts np.median(y) and builds ivar = 1/dy**2 without checking for NaN (core.py lines ~319-327), so the whole periodogram becomes NaN or -inf with no warning. The C kernel only skips windows where ivar_in or ivar_out < DBL_EPSILON. Required edge-case tests: NaN in y, dy or t; dy=0 (ivar=inf); unsorted t; duplicate timestamps; a window entirely inside the 1.13-d orbit gap (must be skipped); a window half inside a gap; windows touching the first and last cadence; duration > span.",
+  "topic": "rust",
+  "id": 58,
+  "verdict": {
+   "id": 58,
+   "status": "confirmed",
+   "source": "Local probe: astropy BoxLeastSquares on 5,000 points with a 5-d box gives clean best P 4.998; one NaN in y gives 0/2000 finite; one NaN in dy gives 0/2000. bls/core.py:319-347 runs y - np.median(y) and ivar=1/dy**2 with no isfinite check; bls.c:206 skips only ivar < DBL_EPSILON"
+  }
+ },
+ {
+  "claim": "Pattern for releasing the GIL with zero-copy inputs: get `&[f64]` from PyReadonlyArray1 via as_slice() while holding the GIL, call `py.detach(|| ...)` (signature `fn detach<T,F>(self, f: F) -> T where F: Ungil + FnOnce() -> T, T: Ungil`), run rayon par_iter inside, return Vec<f64>, and hand it to NumPy with into_pyarray/PyArray1::from_vec, which transfers the Rust allocation without copying.",
+  "source": "https://pyo3.rs/v0.30.1/parallelism.html ; https://docs.rs/pyo3/0.30.1/pyo3/marker/struct.Python.html ; https://docs.rs/numpy/0.30.0/numpy/borrow/index.html ; https://docs.rs/numpy/0.30.0/numpy/array/struct.PyArray.html ; https://pyo3.rs/v0.30.1/migration.html",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Sketch: `fn bls<'py>(py: Python<'py>, t: PyReadonlyArray1<'py,f64>, ...) -> PyResult<...> { let t = t.as_slice().map_err(|e| PyValueError::new_err(e.to_string()))?; validate(..)?; let out: Vec<Row> = py.detach(|| periods.par_iter().map(|&p| kernels::bls_one(t, y, iv, p, durs, os)).collect()); ... into_pyarray(py) }`. Parallelise only across independent units (periods, or duration/T0 chunks) and keep each unit's reduction sequential. Results are then deterministic and bit-identical to a single-threaded run, because rayon's ordered collect preserves order. Avoid nested parallelism: if stars are farmed out to a process pool, set RAYON_NUM_THREADS=1 in the workers; otherwise run one star at a time with rayon using all 8 cores.",
+  "detail": "The PyO3 guide says: \"You should always call detach in situations that spawn worker threads.\" Without it, a rayon worker that needs the GIL deadlocks against the caller. rust-numpy notes that borrows \"will stay active after the GIL is released\" but \"cannot prevent unchecked code from concurrently modifying an array via callbacks or using multiple threads\", so the driver must not mutate input arrays from other Python threads during a call. Allocation tiers in rust-numpy: from_vec, from_owned_array and IntoPyArray are 'Allocated by Rust' (the Rust buffer is reused); from_array copies. as_slice in 0.30 returns Result<&[T], AsSliceError> and succeeds only for contiguous arrays.",
+  "topic": "rust",
+  "id": 59,
+  "verdict": {
+   "id": 59,
+   "status": "confirmed",
+   "source": "https://pyo3.rs/v0.30.1/parallelism.html ('You should always call `detach` in situations that spawn worker threads'; deadlock explanation; py.detach plus rayon par_iter example); rust-numpy CHANGELOG",
+   "correction": "The exact detach trait bounds and the rust-numpy borrow-module quotes were not re-read on docs.rs."
+  }
+ },
+ {
+  "claim": "Measured on this M1 Pro (6 performance + 2 efficiency cores per sysctl, 16 GB): Rust is about 21x (1 thread) and about 110x (8 threads) faster than numpy for the single-transit box sweep. For BLS it only matches astropy's single-threaded C on one thread and is about 5.1x faster on 8 threads.",
+  "source": "/private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs (std-only Rust, rustc 1.100 -C opt-level=3, std::thread::scope); numpy and astropy timings via `uv run python -I -c` in ~/ExoPlanet; `otool -L .venv/.../astropy/timeseries/periodograms/bls/_impl.abi3.so` (links only libSystem, so no OpenMP)",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Rust pays off most for the single- and duo-transit sweep and for injection-recovery runs (blind test: about 100 stars x hundreds of injections, around 4 s per search in numpy vs about 0.03 s in Rust). For periodic BLS, expect only about 5x from cores. Choosing a sensible period grid (next finding) matters 100x more. Re-benchmark with real rayon and finer tasks; per-period work items should scale better than the round-robin over 30 durations used here.",
+  "detail": "Synthetic set: 37 sectors at 2-min cadence (18,279 cadences each minus a 1-d gap) spanning 1,971 d, N=649,647. Single-transit test: T0 every cadence/2 (2.84 M T0 values) x 30 log-spaced durations from 0.04 to 1.5 d = 84-85 M windows. numpy cumsum+searchsorted: 3.76 s (23 M windows/s). Rust two-pointer sweep: 0.176 s on 1 thread (476 M/s), 0.034 s on 8 threads (2,484 M/s, 5.2x scaling). BLS with 8 durations and oversample=10: astropy 2.45 ms/period (P 1-10 d) and 2.78 ms/period (P 50-60 d). Rust 1 thread 2.40 and 2.65 ms. Rust 8 threads 0.477 and 0.533 ms. The per-period phase-binning scatter over N points dominates and is memory-bound, so single-thread Rust cannot beat C here.",
+  "topic": "rust",
+  "id": 60,
+  "verdict": {
+   "id": 60,
+   "status": "confirmed",
+   "source": "sysctl: hw.ncpu=8, perflevel0=6, perflevel1=2, 16 GiB; otool -L _impl.abi3.so links only libSystem.B.dylib; rebuilt the scratchpad rbench/main.rs (rustc 1.100, -C opt-level=3): N=649,647, 84.0 M windows",
+   "correction": "Re-runs under load (load average 11-14): single-transit 1 thread 0.175-0.260 s, 8 threads 0.040-0.116 s; BLS 1 thread 2.45-3.93 ms/period, 8 threads 0.54-1.67 ms/period. The claimed figures (0.176 / 0.034 s, 2.40 / 0.48 ms) are best case on an idle machine. The conclusions hold: about 20x over numpy single-threaded, and 1-thread Rust BLS is about equal to astropy C."
+  }
+ },
+ {
+  "claim": "For multi-sector baselines, the size of the period grid matters far more than the language. Astropy's autoperiod (df = frequency_factor x min(duration) / baseline^2) gives 48,065,152 periods for a 1,971-d baseline with min duration 0.08 d and P up to 100 d (96,130,304 at 0.04 d). That is about 33-67 h per star at 2.5 ms/period. The TLS Ofir (2014) grid (oversampling_factor=3, R=M=1, P 1-100 d) has 184,034 periods: about 7.7 min in astropy or about 1.6 min in Rust on 8 threads.",
+  "source": ".venv/lib/python3.12/site-packages/astropy/timeseries/periodograms/bls/core.py:185 ; transitleastsquares/grid.py:140 period_grid (Ofir 2014, A&A 561, A138, arXiv:1310.2784); counts computed via `uv run python -I`",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Do not use autoperiod on stitched multi-year light curves. Build one explicit period array in Python (Ofir grid or equivalent) and pass the same array to the Rust kernel and to every reference, so parity tests compare like with like. Cap P_max at baseline/(n_transits_min-1) for periodic searches and leave longer periods to the single/duo-transit path.",
+  "detail": "Ofir-grid sizes: 159,079 periods for P 1-30 d on the same 1,971-d baseline; 1,864 for a single 27-d sector with P up to 13.5 d. Astropy's power() also raises ValueError unless max(duration) < min(period); the C kernel returns code 2 in that case.",
+  "topic": "rust",
+  "id": 61,
+  "verdict": {
+   "id": 61,
+   "status": "confirmed",
+   "source": "Local: autoperiod on a 1,971-d 2-min grid, P 1-100 d, gives 48,074,841 (min duration 0.08) and 96,149,680 (0.04); period_grid span 1971, P 1-100 gives 184,053, P 1-30 gives 159,095; span 27 d, P 1-13.5 gives 1,864; bls/core.py:185 df formula; bls.c:98-99 returns 2; _impl.pyx:94 ValueError",
+   "correction": "The counts differ from the claim by less than 0.02% (184,053 vs 184,034, 48.07M vs 48.07M) because of the exact baseline. The runtime estimates hold."
+  }
+ },
+ {
+  "claim": "A direct std-only Rust port of astropy's bls.c reproduces BoxLeastSquares.power(objective='likelihood') to within 2.5e-15 relative. Getting there requires copying astropy's preprocessing and binning exactly; a textbook unbinned or exact-delta-chi2 BLS will not agree.",
+  "source": ".venv/lib/python3.12/site-packages/astropy/timeseries/periodograms/bls/bls.c lines 30, 103, 196, 206, 230; core.py power() lines ~319-347; port at /private/tmp/claude-501/s/169748053581/scratchpad/parity/bls.rs run against the cached TIC 150428135 sector-1 light curve",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Give the Rust BLS a parity mode and test it against astropy method='fast' with rtol=1e-12 on power and exact equality on duration and transit_time. An exact-delta-chi2 or unbinned 'science mode' can be added later, but test it against a brute-force mask reference and not against astropy.",
+  "detail": "Behaviour to copy: run on t - min(t), y - median(y), ivar = 1/dy^2. Phase bin width = min(duration)/oversample (default 10). Durations quantised to round(d/bin) x bin. Bins wrap by `oversample` at phase 0. Objective = 0.5 x ivar_in x (y_out - y_in)^2. This is not the exact two-level delta-chi2/2 = 0.5 d^2 x ivar_in x ivar_out / (ivar_in + ivar_out); the two differ by a factor (1 - W_in/W), about 10% at duty cycle 0.1, which can move the best duration. Only dips are accepted (y_out >= y_in). Windows with ivar_in or ivar_out < DBL_EPSILON (2.2e-16) are skipped. Ties use strict `>`, so the first maximum wins. transit_time = fmod(n x bin + 0.5 x dur + min_t, P). Verification run: 18,279 points with an injected 1.5e-3-deep, 0.12-d box at P=7.8 d; 20,000 log-spaced periods from 0.5 to 13 d; durations [0.03, 0.05, 0.08, 0.12, 0.2]. Max relative difference in power 2.45e-15 (median 2.0e-16), 100% identical best durations, 0.0 d maximum transit_time difference, same best period 7.7969 d.",
+  "topic": "rust",
+  "id": 62,
+  "verdict": {
+   "id": 62,
+   "status": "confirmed",
+   "source": "bls.c:30 (0.5*ivar_in*(y_out-y_in)^2), 103 (bin=min_dur/oversample), 196 (round), 206 (DBL_EPSILON skip), 230 (y_out>=y_in and strict >), 252 (fmod transit time); rebuilt parity/bls.rs (needs --edition 2021) and re-ran it on its 18,279-point inputs with 20,000 periods: max relative power difference 3.6e-14, median 3.3e-16, 100% identical durations, transit_time max difference 1.8e-15 d, same best P 7.7969 d",
+   "correction": "My re-run gave a max relative difference of 3.6e-14, not 2.45e-15, probably because astropy re-centres the inputs. That is still machine precision."
+  }
+ },
+ {
+  "claim": "Single-transit statistic: on detrended flux r = y - 1 with w = 1/dy^2, prefix sums W and A over (w, w*r) give each window (tc - D/2, tc + D/2) in O(1): b = dW, a = -dA, depth = a/b, delta-chi2 = a^2/b, SNR = a/sqrt(b). That is O(N*D) overall with a two-pointer sweep. This equals TLS 2.3.0's `single_events_white` called with a box table (np.ones) and nsub=1, which gives an independent reference already installed.",
+  "source": ".venv/lib/python3.12/site-packages/transitleastsquares/backends/events.py:74 (single_events_white, strict -0.5 < u < 0.5 at line 65) and gp/events.py compact_offsets; probe via `uv run python -I` with NUMBA_CACHE_DIR in the scratchpad",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "Test the Rust sweep against (1) a brute-force numpy mask reference on N of about 2-5k (rtol 1e-9) and (2) TLS single_events_white with a box table on a full sector (rtol 1e-10). Put the T0 grid off the cadence grid in tests, e.g. tc = t0 + k*step + step/4 + 1e-7. Alternatively compute the integer window bounds in one shared place, using strict inequalities on both sides like TLS.",
+  "detail": "Checked on a 27-d synthetic sector (2-min cadence, 1-d gap) with T0 every cadence/4 and D = [0.1, 0.2, 0.3] d. With the T0 grid offset by cad/8 + 1e-7, all 233,268 windows had identical membership and agreed to 3.0e-13. With the T0 grid aligned to the cadences, 23,295 of 233,268 windows (10%) differed by one or two edge points, because |t - tc| = D/2 ties are broken differently by TLS's u = (t - tc) x (1/D) and by a comparison against tc +/- D/2. Real TESS barycentric timestamps rarely tie, but synthetic test grids do, so tests would be flaky. TLS's own events backend uses a T0 step of cadence/4, coarsened to 0.1 x duration for long durations, and 7-point exposure supersampling when texp x 30 > D.",
+  "topic": "rust",
+  "id": 63,
+  "verdict": {
+   "id": 63,
+   "status": "confirmed",
+   "source": "transitleastsquares/backends/events.py:58-70 (_template_inv: u=(t+off*texp-tc)*invD, strict -0.5<u<0.5 at line 65), :74 single_events_white (a=sum s r w, b=sum s^2 w), :35 T0_STEP=0.1, :12 (cadence/4 coarsened to 0.1 x duration), :197 (nsub=7 when texp*30>D)",
+   "correction": "Confirmed from source. I did not re-run the 233,268-window numerical comparison."
+  }
+ },
+ {
+  "claim": "Prefix sums must be float64, and the data should be centred before summing. At N=650k with 30-point windows, f64 prefix-sum differences have at most 1.7e-11 to 2.2e-11 relative error. In f32 the error is 1.1e-2 to 1.2e-2 (1%), which is enough to create or erase marginal events.",
+  "source": "Probe via `uv run python -I` (cumsum differences vs direct window sums, 2,000 random windows); FITS column formats from the cached sector-1 file (TIME 'D', PDCSAP_FLUX 'E')",
+  "confidence": "high",
+  "impact": "critical",
+  "design_implication": "The Rust API takes only f64 (convert f32 FITS flux in Python). Subtract the median (or 1.0 after normalisation) and scale w to mean 1 before building prefix sums, as astropy and TLS do. Keep time in BTJD f64 and subtract t_min inside the kernel; never store time as f32, which has only about 0.25-d resolution at BJD 2.46e6.",
+  "detail": "With raw y and w = 1/dy^2: f64 weight error 2.2e-11 and weighted-flux error 1.5e-12. With y - median and w scaled to mean 1: 1.7e-11 and 2.0e-13. In f32: 1.2e-2 / 7.6e-4 for raw data and 1.1e-2 / 1.2e-4 when centred. Kahan summation is not needed at TESS sizes (N up to about 1e6 per star).",
+  "topic": "rust",
+  "id": 64,
+  "verdict": {
+   "id": 64,
+   "status": "confirmed",
+   "source": "Local numpy probe at N=650,000 with 30-point windows and 2,000 random windows: f64 prefix-sum relative error 1.9e-11 (weights) and 1.7e-11 (weighted flux); f32 1.1e-2 and 1.1e-2; FITS TIME 'D', PDCSAP_FLUX 'E'",
+   "correction": "Relative error of centred weighted-flux sums is not meaningful because the sums are near zero; compare absolute errors instead. Note that the TLS events backend itself defaults to float32 fold sums (events.py:168)."
+  }
+ },
+ {
+  "claim": "TLS 2.3.0 (dated 12 Nov 2026, installed) is a poor default reference. Its default backend 'fused-pl' is approximate (piecewise-linear templates, up to 2% depth deviation, coarse-then-refined phase scan), and N_TRANSITS_MIN=2 means it cannot see single transits. Exact references are backend='numba' (the original TLS 1.33 code) or 'fused' (exact up to rounding); transit_template='box' is available.",
+  "source": ".venv/lib/python3.12/site-packages/transitleastsquares/tls_constants.py (OVERSAMPLING_FACTOR=3, N_TRANSITS_MIN=2, DURATION_GRID_STEP=1.1, T0_FIT_MARGIN=0.01, DEFAULT_BACKEND='fused-pl', BIN_FRACTION=0.03), backends/__init__.py, validate.py:109-136, stats.FAP; Hippke & Heller 2019, A&A 623, A39 (arXiv:1901.02015)",
+  "confidence": "high",
+  "impact": "useful",
+  "design_implication": "Compare the Rust BLS with TLS only on injection-recovery outcomes, not power values. For example: recovered period within one grid step, T0 within 0.1 x duration, and recovery-rate curves that agree within binomial error. Use power(backend='numba' or 'fused', transit_template='box', use_threads=1) for reproducible references. Keep TLS's SDE threshold separate from the Rust SNR threshold and calibrate each on the blind-test negatives.",
+  "detail": "Installed SDE-to-FAP table (stats.FAP): SDE 6 = 5.7%, SDE 7 = 0.94%, SDE 8 = 0.14%, SDE 9 = 0.016%, SDE 10 = 0.008%. TLS also pre-bins dense light curves during the search (bins of k <= 64 cadences with k x cadence <= 0.03 x shortest trial duration) and keeps worker processes alive for 300 s. Starting a pool costs about 3 s with 'spawn' on macOS, so do not time TLS against Rust on the first call.",
+  "topic": "rust",
+  "id": 65,
+  "verdict": {
+   "id": 65,
+   "status": "confirmed",
+   "source": "tls_constants.py (DEFAULT_BACKEND='fused-pl', approximate within 2% of depth with coarse-to-fine phases; 'fused' exact; 'numba' TLS 1.33; N_TRANSITS_MIN=2; BIN_FRACTION=0.03; BIN_FACTOR_MAX=64; WORKER_IDLE_TIMEOUT=300.0 at line 229); validate.py:126-133 transit_template='box'; stats.FAP values reproduced",
+   "correction": "The 300 s keep-alive is in tls_constants.py:229 and backends/pool.py:192, not validate.py. The 3 s spawn cost was not measured."
+  }
+ },
+ {
+  "claim": "Do not return the full duration x T0 grid of SNR values. At 2.84 M T0 values x 30 durations = 85 M windows, that is about 681 MB of f64 per star. Return per-T0 maxima plus top-K peaks.",
+  "source": "Grid sizes from the benchmark in /private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs; sector length from the probe (18,279 cadences x 2 min = 25.4 d of data per sector)",
+  "confidence": "medium",
+  "impact": "useful",
+  "design_implication": "Suggested API: `_core.single_box_search(t, r, w, t0_step, durations, min_points=3) -> (snr_max[n_t0], depth[n_t0], dur_idx[n_t0] as int32, n_in[n_t0])`, about 80 MB at 2.84 M T0. Add a `top_k(snr, dur_idx, k, exclusion=1.5*D)` non-maximum suppression step in Rust so Python gets a few hundred events for vetting and duo pairing. `_core.bls(t, y, ivar, periods, durations, oversample=10)` should return the same 7-tuple as astropy's bls_fast (power, depth, depth_err, duration, transit_time, depth_snr, log_likelihood) so parity tests can compare field by field.",
+  "detail": "Only about 37 x 25.4 = 940 d of the 1,971-d span has data, so start T0 only where at least `min_points` cadences fall inside the window. That roughly halves the work and removes all-gap windows. Report n_in alongside SNR so the vetting page can flag events with partial coverage at gap edges (momentum dumps and orbit gaps are classic false single events). Fit local baselines (box plus polynomial) only for the top-K events in Python: O(1) prefix-sum versions need sums of w*t^2 at t of about 2000 d and lose precision badly.",
+  "topic": "rust",
+  "id": 66,
+  "verdict": {
+   "id": 66,
+   "status": "confirmed",
+   "source": "Arithmetic: 1,971 d x 1440 min/d at 1-min T0 steps is 2.84 M; x 30 durations = 85 M; x 8 B = 681 MB. 37 x 18,279 x 2 min = 940 d of data. Verified against the scratchpad rbench/main.rs (sectors spaced 53.3 d, T0 grid spans gaps)."
+  }
+ }
+]
