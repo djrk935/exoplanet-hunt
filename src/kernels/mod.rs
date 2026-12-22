@@ -1,1 +1,2 @@
-// Compute kernels (box sweep, BLS) are added here by later tasks.
+// Compute kernels: pure Rust on slices, no Python types (src/lib.rs does the conversion).
+pub mod single;
