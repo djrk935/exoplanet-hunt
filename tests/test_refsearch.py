@@ -95,8 +95,9 @@ def test_zero_sigma_gives_nan():
 
 
 def test_best_duration_ties_go_to_lowest_index():
-    t = make_time(1000.0, days=3.0, gap_days=0.0)
-    r = SIGMA * np.random.default_rng(4).standard_normal(t.size)
-    d = np.array([DUR[3], DUR[3]])  # identical durations: every t0 ties
-    out = _run(t, r, np.full(t.size, IVAR), d)
-    assert np.all(out["duration"][np.isfinite(out["duration"])] == DUR[3])
+    # one point per day: both windows hold exactly the point at t0, so the two durations tie bit for bit
+    t = 1000.0 + np.arange(20.0)
+    r = np.random.default_rng(4).standard_normal(20)
+    for d in ([0.5, 0.9], [0.9, 0.5]):
+        out = single_box_reference(t, r, np.ones(20), np.array(d), 1.0, 1)
+        assert np.all(out["duration"] == d[0])
