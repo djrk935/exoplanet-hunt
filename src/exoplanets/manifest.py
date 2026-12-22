@@ -8,7 +8,7 @@ import numpy as np
 import pandas as pd
 
 from . import config
-from .catalogs import _download
+from .net import download_file
 
 CURL_URL = "https://archive.stsci.edu/missions/tess/download_scripts/sector/tesscurl_sector_{n}_lc.sh"
 FILE_RE = r"tess(\d{13})-s(\d{4})-(\d{16})-(\d{4})-s_lc\.fits"
@@ -29,7 +29,7 @@ def build_manifest(sectors: Iterable[int]) -> pd.DataFrame:
         script = d / "scripts" / f"tesscurl_sector_{n}_lc.sh"
         if not script.exists():
             try:
-                _download(CURL_URL.format(n=n), script)
+                download_file(CURL_URL.format(n=n), script)
             except HTTPError as e:
                 if e.code != 404:
                     raise

@@ -1,6 +1,5 @@
 """Reference catalogs (TOI, CTOI, NASA archive, TCEs) and TIC stellar parameters."""
 import re
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from urllib.parse import urljoin
@@ -10,9 +9,9 @@ import pandas as pd
 from astroquery.mast import Catalogs
 
 from . import config
+from .net import download_file as _download
 from .timeconv import btjd_to_bjd, has_period, parse_tic
 
-UA = "exoplanet-hunt/0.1"
 URLS = {
     "toi": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
     "ctoi": "https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv",
@@ -22,15 +21,6 @@ URLS = {
 TCE_PAGE = "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html"
 KNOWN_COLS = ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm", "disposition"]
 TIC_COLS = ["tic", "rad", "mass", "rho", "teff", "tmag", "contratio", "lumclass"]
-
-
-def _download(url: str, dest: Path) -> None:
-    dest.parent.mkdir(parents=True, exist_ok=True)
-    part = dest.with_name(dest.name + ".part")
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=180) as r, open(part, "wb") as f:
-        f.write(r.read())
-    part.replace(dest)
 
 
 def fetch_catalogs(day: str) -> Path:

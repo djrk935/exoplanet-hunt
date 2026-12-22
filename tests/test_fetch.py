@@ -3,6 +3,7 @@ from collections import defaultdict
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
 import pytest
+from urllib.error import HTTPError
 
 from exoplanets import fetch
 from exoplanets.fetch import download, local_path, s3_url
@@ -81,9 +82,9 @@ def test_resume_and_truncation(local_http_server, tmp_data):
     assert s.hits["/a.fits"] == 0 and s.hits["/b.fits"] == 1 and s.hits["/c.fits"] == 2
 
 
-def test_gives_up_after_retries(local_http_server, tmp_data):
+def test_404_fails_fast(local_http_server, tmp_data):
     s = local_http_server
-    s.truncate_first = set()
-    with pytest.raises(Exception):
-        download([s.url("/missing.fits")], retries=2)
-    assert s.hits["/missing.fits"] == 2 and not list(tmp_data.rglob("*.fits"))
+    with pytest.raises(HTTPError) as e:
+        download([s.url("/missing.fits")], retries=4)
+    assert e.value.code == 404 and s.hits["/missing.fits"] == 1
+    assert not list(tmp_data.rglob("*.fits"))

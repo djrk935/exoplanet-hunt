@@ -2,13 +2,13 @@
 import http.client
 import os
 import time
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+from urllib.error import HTTPError
 from urllib.parse import urlparse
 
 from . import config
-from .catalogs import UA
+from . import net
 
 S3_ROOT = "https://stpubdata.s3.amazonaws.com/tess/public/tid"
 _sleep = time.sleep  # patched in tests
@@ -25,8 +25,7 @@ def local_path(url: str) -> Path:
 
 def _fetch_once(url: str, path: Path, timeout: float) -> None:
     part = path.with_suffix(".part")
-    req = urllib.request.Request(url, headers={"User-Agent": UA})
-    with urllib.request.urlopen(req, timeout=timeout) as r, open(part, "wb") as f:  # "wb" overwrites a stale .part
+    with net.urlopen(url, timeout) as r, open(part, "wb") as f:  # "wb" overwrites a stale .part
         want = r.headers.get("Content-Length")
         n = 0
         while chunk := r.read(1 << 20):
@@ -46,7 +45,10 @@ def _get(url: str, retries: int, timeout: float) -> Path:
         try:
             _fetch_once(url, path, timeout)
             return path
-        except Exception:
+        except Exception as e:
+            if isinstance(e, HTTPError) and 400 <= e.code < 500 and e.code not in (408, 429):
+                e.close()
+                raise  # permanent client error: fail fast
             if attempt == retries - 1:
                 raise
             _sleep(2 ** attempt)

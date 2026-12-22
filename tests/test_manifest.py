@@ -37,7 +37,7 @@ def test_build_manifest_cached_and_skips_404(tmp_data, monkeypatch):
         dest.parent.mkdir(parents=True, exist_ok=True)
         dest.write_text(FIXTURE.read_text())
 
-    monkeypatch.setattr(manifest, "_download", fake_download)
+    monkeypatch.setattr(manifest, "download_file", fake_download)
     with pytest.warns(UserWarning, match="sector 2"):
         df = manifest.build_manifest([1, 2])
     assert len(df) == 5 and set(df.sector) == {1}
