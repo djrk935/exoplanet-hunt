@@ -25,6 +25,7 @@ TH = dict(
     periodic_snr=7.1,
     per_transit_snr=3.0,
     min_transits=3,
+    alias_drop_snr=3.0,
 )
 
 
