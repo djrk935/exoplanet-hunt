@@ -25,6 +25,7 @@ DEPTH_SIGMAS, DURATION_REL = 2.0, 0.2  # consistent events: depths within 2 sigm
 DEPTH_SYS = 0.15  # depth error floor as a fraction of depth: windows and transits scatter beyond formal sigma
 TIMING_FRAC = 0.1  # an event t0 is good to max(T0_STEP_D, 0.1 D)
 MEMBER_TOL, MEMBER_DUR_MAX = 0.5, 2.0  # a periodic member: within 0.5 D_cand + sigma_t, at most 2 D_cand long
+OVERLAP = 0.5  # two boxes overlap when their mid-times are within 0.5 (D1 + D2)
 LINK_TOL = 0.5  # a link needs |dT - n P| < 0.5 D
 LINK_MAX_N = 50  # trial periods dT/n per event pair stop at n = 50, which bounds the linking cost
 DEDUPE_PERIOD_REL, DEDUPE_EPOCH = 0.01, 0.5  # one signal: periods within 1% and epochs within 0.5 D
@@ -153,7 +154,7 @@ def find_events(star):
                 rows.append((snr, t0, d, depth, res["snr_white"][k], w, res["n_in"][k]))
     kept = []
     for row in sorted(rows, key=lambda r: -r[0]):
-        if all(abs(row[1] - q[1]) >= 0.5 * (row[2] + q[2]) for q in kept):
+        if all(abs(row[1] - q[1]) >= OVERLAP * (row[2] + q[2]) for q in kept):
             kept.append(row)
     if not kept:
         return []
@@ -305,9 +306,13 @@ def _joint(tic, kind, events, period, aliases, t0):
 
 def _part_of(e, c):
     """True when the event is one of a periodic candidate's events, or lies within
-    MEMBER_TOL * D_cand + sigma_t of one of its predicted mid-times and lasts at most MEMBER_DUR_MAX * D_cand."""
-    phase = (e.t0 - c.t0 + c.period / 2) % c.period - c.period / 2
-    return e in c.events or (abs(phase) < MEMBER_TOL * c.duration + _sigma_t(c.duration)
+    MEMBER_TOL * D_cand + sigma_t of one of its predicted mid-times and lasts at most MEMBER_DUR_MAX * D_cand.
+    An event whose box reaches a gap or sector edge (dist_gap < D_event) needs only to overlap a predicted
+    transit, at any duration."""
+    phase = abs((e.t0 - c.t0 + c.period / 2) % c.period - c.period / 2)
+    if e.dist_gap < e.duration:  # a partly covered box wins the duration choice: sigma_D assumes full coverage
+        return e in c.events or phase < OVERLAP * (e.duration + c.duration)
+    return e in c.events or (phase < MEMBER_TOL * c.duration + _sigma_t(c.duration)
                              and e.duration <= MEMBER_DUR_MAX * c.duration)
 
 
@@ -411,7 +416,7 @@ def _merge(bls, linked):
         linked.remove(same)
         keep, other = (b, same) if b.snr >= same.snr else (same, b)
         extra = [e for e in other.events
-                 if all(abs(e.t0 - k.t0) >= 0.5 * (e.duration + k.duration) for k in keep.events)]
+                 if all(abs(e.t0 - k.t0) >= OVERLAP * (e.duration + k.duration) for k in keep.events)]
         out.append(replace(keep, events=sorted(keep.events + extra, key=lambda e: e.t0)))
     return out + linked
 

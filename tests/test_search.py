@@ -196,13 +196,13 @@ def test_inverted_flux_quiet(inverted_star):
 
 
 def test_strong_periodic_is_one_candidate(strong_periodic_star):
-    # linking and the BLS find the same signal, and no transit is left over as a duo. A transit at the edge of
-    # sector 2's orbit gap has a best box more than MEMBER_DUR_MAX times the signal's duration, so it is not a
-    # member (R30d) and is also reported as a mono
+    # linking and the BLS find the same signal; no transit is left over as a duo or a mono. The transit at the
+    # edge of sector 2's orbit gap has a long, off-centre best box and belongs to the signal by overlap (R32)
     c = search_star(strong_periodic_star)
-    assert [x.kind for x in c] == ["periodic", "mono"] and abs(c[0].period - 3.7) / 3.7 < 0.01
-    assert len(c[0].events) >= 20 and c[1].duration > search.MEMBER_DUR_MAX * c[0].duration
-    assert abs((c[1].t0 - T_PER + P_PER / 2) % P_PER - P_PER / 2) < c[1].duration / 2
+    assert [x.kind for x in c] == ["periodic"] and abs(c[0].period - 3.7) / 3.7 < 0.01
+    assert len(c[0].events) >= 20
+    e = min(find_events(strong_periodic_star), key=lambda e: abs(e.t0 - 1367.2))
+    assert abs(e.t0 - 1367.2) < 0.05 and e.dist_gap < e.duration and search._part_of(e, c[0])
 
 
 def test_many_transit_signal_is_one_candidate(many_transit_star):
@@ -340,24 +340,30 @@ def test_bls_t0_on_data(long_period_star):
 
 def test_long_dip_near_a_short_period_signal_is_a_mono(short_period_star):
     # a 0.5-d dip 0.20 d from a transit of the 0.08-d BLS signal is too long and too far off to be one of its
-    # transits (R30d)
+    # transits (R30d); its box is far from any gap, so the edge rule (R32) does not apply
     c = search_star(short_period_star)
     assert [x.kind for x in c] == ["periodic", "mono"]
     assert abs(c[0].period / P_SHORT - 1) < 0.01 and abs(c[1].t0 - T_LONG) < 0.05
+    (e,) = c[1].events
+    assert e.dist_gap >= e.duration
 
 
 def test_membership():
     # an event belongs to a periodic candidate within 0.5 D_cand + sigma_t (0.1 D_cand) of a predicted mid-time,
-    # when it lasts at most 2 D_cand (R30d)
+    # when it lasts at most 2 D_cand (R30d); an event whose box reaches a gap needs only to overlap one (R32)
     cand = Candidate(id="", tic=1, kind="periodic", events=[], period=1.3, aliases=[], t0=1326.0, duration=0.08,
                      depth=6e-4, snr=10.0, sde=None)
     tol = 0.5 * 0.08 + 0.1 * 0.08
 
-    def part(dt, d):
-        return search._part_of(replace(_ev(1326.0 + 5 * 1.3 + dt, 1), duration=d), cand)
+    def part(dt, d, dist_gap=1.0):
+        return search._part_of(replace(_ev(1326.0 + 5 * 1.3 + dt, 1), duration=d, dist_gap=dist_gap), cand)
 
     assert part(0.9 * tol, 0.15) and part(-0.9 * tol, 0.08)
     assert not part(1.1 * tol, 0.08) and not part(-1.1 * tol, 0.08) and not part(0.0, 0.17)
+    d = 2.7 * 0.08
+    overlap = 0.5 * (d + 0.08)
+    assert part(0.9 * overlap, d, dist_gap=0.5 * d) and not part(0.9 * overlap, d, dist_gap=d)
+    assert not part(1.1 * overlap, d, dist_gap=0.5 * d)
 
 
 def test_sparse_data_no_crash(mono_star):
