@@ -22,6 +22,9 @@ COVERAGE_MIN = 0.5  # a box measures a dip (event seed, predicted transit) when 
 ALIAS_MIN_DURATIONS = 2.0  # trial periods dT/n go down to 2 D
 ALIAS_BLOCK = 128  # alias periods checked per block, which bounds memory
 DEPTH_SIGMAS, DURATION_REL = 2.0, 0.2  # consistent events: depths within 2 sigma, durations within 20%
+DEPTH_SYS = 0.15  # depth error floor as a fraction of depth: windows and transits scatter beyond formal sigma
+TIMING_FRAC = 0.1  # an event t0 is good to max(T0_STEP_D, 0.1 D)
+MEMBER_TOL, MEMBER_DUR_MAX = 0.5, 2.0  # a periodic member: within 0.5 D_cand + sigma_t, at most 2 D_cand long
 LINK_TOL = 0.5  # a link needs |dT - n P| < 0.5 D
 LINK_MAX_N = 50  # trial periods dT/n per event pair stop at n = 50, which bounds the linking cost
 DEDUPE_PERIOD_REL, DEDUPE_EPOCH = 0.01, 0.5  # one signal: periods within 1% and epochs within 0.5 D
@@ -193,21 +196,38 @@ def _predicted(segments, t_ref, periods):
     return i, k, t_ref + k * periods[i]
 
 
-def _survivors(boxes, segments, t1, dt, d, n):
-    """The periods dt/n that good data does not rule out, longest first. P is ruled out when one of its
-    predicted transits t1 + k P (k != 0, n: the pair itself) has coverage >= 0.5 and box depth below
-    alias_drop_snr * sigma_D. Without a box search (too few usable cadences) nothing is covered."""
-    if boxes is None:
-        return dt / n
+def _sigma_t(duration):
+    """Timing error of an event t0 with this duration: max(T0_STEP_D, TIMING_FRAC * D)."""
+    return max(config.T0_STEP_D, TIMING_FRAC * duration)
+
+
+def _rule_out_flags(boxes, d):
+    """Per grid t0: True when every box within +-D/2 has coverage >= COVERAGE_MIN and the largest box depth
+    among them is below alias_drop_snr * sigma_D, so a transit predicted there is ruled out. Counted as
+    a sliding sum of failing boxes, with positions past either end of the grid failing."""
     limit = config.TH["alias_drop_snr"] * boxes["sigma_d"][0]
+    fail = ~((boxes["n_in"] * CADENCE_D / d >= COVERAGE_MIN) & (boxes["depth"] < limit))  # NaN depth fails
+    h = int(d / 2 / config.T0_STEP_D)
+    c = np.cumsum(np.concatenate([[0], np.ones(h, int), fail, np.ones(h, int)]))
+    return c[2 * h + 1:] == c[:-2 * h - 1]
+
+
+def _survivors(flags, t_grid, segments, t1, dt, d, n):
+    """The periods dt/n that good data does not rule out, longest first. A predicted transit t1 + k P_n
+    (k != 0, n: the pair itself) sits at x = k/n; it is testable when its timing error
+    sigma_t * sqrt((1 - x)^2 + x^2) is at most D/2, and a testable time rules P_n out when the flag at its
+    nearest grid t0 (t_grid: the first) is set. Without flags (too few usable cadences) nothing is testable."""
+    if flags is None:
+        return dt / n
     ruled_out = np.zeros(n.size, bool)
     # predicted times grow as n^2 (~1e8 over a multi-year span when D is short): take n in blocks
     for first in range(0, n.size, ALIAS_BLOCK):
         nb = n[first:first + ALIAS_BLOCK]
         i, k, times = _predicted(segments, t1, dt / nb)
-        other = (k != 0) & (k != nb[i])
-        m = _measure(boxes, d, times[other])
-        ruled_out[first + i[other][(m["coverage"] >= COVERAGE_MIN) & (m["depth"] < limit)]] = True
+        x = k / nb[i]
+        g = np.rint((times - t_grid) / config.T0_STEP_D).astype(np.int64)
+        on = (k != 0) & (k != nb[i]) & (_sigma_t(d) * np.hypot(1 - x, x) <= d / 2) & (g >= 0) & (g < flags.size)
+        ruled_out[first + i[on][flags[g[on]]]] = True
     return dt / n[~ruled_out]
 
 
@@ -223,26 +243,32 @@ def _surviving(star, events, pairs, n_max):
     out = {}
     for (w, d), group in groupby(sorted(pairs, key=key), key=key):
         boxes = _box_search(star, w, d)
+        flags, t_grid = (None, None) if boxes is None else (_rule_out_flags(boxes, d), boxes["t0"][0])
         for i, j in group:
             dt = events[j].t0 - events[i].t0
-            out[i, j] = _survivors(boxes, segments, events[i].t0, dt, d, np.arange(1, n_max(dt, d) + 1))
+            out[i, j] = _survivors(flags, t_grid, segments, events[i].t0, dt, d, np.arange(1, n_max(dt, d) + 1))
     return out
 
 
 def _consistency(events):
-    """Pairwise consistency matrix: depths within 2 sigma (s = depth / snr_d), durations within 20%."""
+    """Pairwise consistency matrix. Depths agree within 2 u, u_i = hypot(d_i / snr_i, DEPTH_SYS d_i).
+    Durations agree within 20%, where a duration at its window's longest grid duration is only a lower
+    bound: it agrees with any duration at least as long."""
     d = np.array([e.depth for e in events])
-    s = d / np.array([e.snr_d for e in events])
+    u = np.hypot(d / np.array([e.snr_d for e in events]), DEPTH_SYS * d)
     dur = np.array([e.duration for e in events])
-    return ((np.abs(d[:, None] - d) <= DEPTH_SIGMAS * np.hypot(s[:, None], s))
-            & (np.abs(dur[:, None] - dur) <= DURATION_REL * np.maximum(dur[:, None], dur)))
+    capped = np.array([e.duration == config.durations(e.window)[-1] for e in events], dtype=bool)
+    longer = dur >= dur[:, None]  # [i, j]: D_j >= D_i
+    return ((np.abs(d[:, None] - d) <= DEPTH_SIGMAS * np.hypot(u[:, None], u))
+            & ((np.abs(dur[:, None] - dur) <= DURATION_REL * np.maximum(dur[:, None], dur))
+               | (capped[:, None] & longer) | (capped & longer.T)))
 
 
 def _link(events, pool, ok, trials):
-    """(member indices, P, t0) for the surviving trial period that links the most events of the pool mask
-    (>= min_transits; ties to the largest P), with P and t0 refined by least squares on (epoch, t0); None if
-    no period links enough. trials holds each consistent pair's surviving dT/n; an event links to the pair's
-    first event i when it is consistent with it and |dT - n P| < LINK_TOL * mean(D_i, D)."""
+    """(member indices, P, t0) for the surviving trial period whose members of the pool mask span the most
+    distinct epochs (>= min_transits; ties to the largest P), with P and t0 refined by least squares on
+    (epoch, t0); None if no period links enough. trials holds each consistent pair's surviving dT/n; an event
+    links to the pair's first event i when it is consistent with it and |dT - n P| < LINK_TOL * mean(D_i, D)."""
     t = np.array([e.t0 for e in events])
     dur = np.array([e.duration for e in events])
     best_n, best_p, best_m = config.TH["min_transits"] - 1, np.inf, None
@@ -251,9 +277,11 @@ def _link(events, pool, ok, trials):
         if not (pool[i] and pool[j]) or p.size == 0:
             continue
         sep = t - t[i]
-        near = np.abs(sep - np.round(sep / p[:, None]) * p[:, None]) < LINK_TOL * (dur[i] + dur) / 2
-        member = pool & ok[i] & near
-        count = member.sum(axis=1)
+        epoch = np.round(sep / p[:, None])
+        member = pool & ok[i] & (np.abs(sep - epoch * p[:, None]) < LINK_TOL * (dur[i] + dur) / 2)
+        # events are sorted by t0, so epochs rise along a row: count the members whose epoch is new
+        seen = np.maximum.accumulate(np.where(member, epoch, -np.inf), axis=1)
+        count = (member[:, 1:] & (epoch[:, 1:] > seen[:, :-1])).sum(axis=1) + member[:, 0]
         b = int(np.argmax(count))  # first maximum: the largest P of this pair
         if (count[b], p[b]) > (best_n, best_p):
             best_n, best_p, best_m = count[b], p[b], member[b]
@@ -276,10 +304,11 @@ def _joint(tic, kind, events, period, aliases, t0):
 
 
 def _part_of(e, c):
-    """True when the event is one of a periodic candidate's events or lies within 0.5 max(D_event, D_cand)
-    of one of its predicted mid-times."""
+    """True when the event is one of a periodic candidate's events, or lies within
+    MEMBER_TOL * D_cand + sigma_t of one of its predicted mid-times and lasts at most MEMBER_DUR_MAX * D_cand."""
     phase = (e.t0 - c.t0 + c.period / 2) % c.period - c.period / 2
-    return e in c.events or abs(phase) < 0.5 * max(e.duration, c.duration)
+    return e in c.events or (abs(phase) < MEMBER_TOL * c.duration + _sigma_t(c.duration)
+                             and e.duration <= MEMBER_DUR_MAX * c.duration)
 
 
 def _assign_ids(cands):
@@ -293,10 +322,11 @@ def _assign_ids(cands):
 
 
 def link_events(star, events):
-    """Periodic candidates from >= min_transits linked events (repeated on the events left over), then a duo
-    for every pair of events in different sectors that passes duo_each, duo_combined and the consistency
-    test, keeps at least one alias and is not inside one periodic candidate. Trial periods of links and duo
-    aliases pass the same data check; a duo's period is its longest surviving alias."""
+    """Periodic candidates from links over >= min_transits distinct epochs, repeated on the events left over
+    (an accepted link takes its members and every other event that belongs to it), then a duo for every pair
+    of events in different sectors that passes duo_each, duo_combined and the consistency test, keeps at
+    least one alias and is not inside one periodic candidate. Trial periods of links and duo aliases pass the
+    same data check; a duo's period is its longest surviving alias."""
     th = config.TH
     events = sorted(events, key=lambda e: e.t0)
     ok = _consistency(events)
@@ -306,7 +336,7 @@ def link_events(star, events):
     while (found := _link(events, pool, ok, trials)) is not None:
         idx, period, t0 = found
         periodic.append(_joint(star.tic, "periodic", [events[k] for k in idx], period, [], t0))
-        pool[idx] = False
+        pool &= ~np.array([_part_of(e, periodic[-1]) for e in events])  # its members and its other transits
     duo_pairs = []
     for i, j in pairs:
         a, b = events[i], events[j]
@@ -325,7 +355,8 @@ def find_periodic(star):
     combined SNR and >= min_transits transits with SNR >= per_transit_snr (each transit measured by a
     single-duration box at D_bls), then every predicted transit is masked and BLS runs again: at most
     MAX_SIGNALS signals, stopping at the first rejected peak or when fewer than MIN_CADENCES usable cadences
-    remain. No search when the usable cadences span less than BLS_MIN_SPAN_D."""
+    remain. No search when the usable cadences span less than BLS_MIN_SPAN_D. A candidate's t0 is its first
+    covered predicted transit, and its events sit at the predicted mid-times."""
     th = config.TH
     use = _usable(star, BLS_WINDOW)
     t = star.time[use]
@@ -355,10 +386,11 @@ def find_periodic(star):
         if not (sde >= th["sde"] and snr >= th["periodic_snr"]
                 and np.sum(snr_i >= th["per_transit_snr"]) >= th["min_transits"]):
             break
-        events = _events(star, m["t0"][on], dur, m["depth"][on], snr_i, m["snr_white"][on], BLS_WINDOW,
+        events = _events(star, times[on], dur, m["depth"][on], snr_i, m["snr_white"][on], BLS_WINDOW,
                          m["n_in"][on])
+        # t0 is the first covered predicted mid-time: transit_time can lie in a gap
         cands.append(Candidate(id="", tic=int(star.tic), kind="periodic", events=events, period=float(period),
-                               aliases=[], t0=float(t0), duration=float(dur), depth=float(pg["depth"][k]),
+                               aliases=[], t0=events[0].t0, duration=float(dur), depth=float(pg["depth"][k]),
                                snr=float(snr), sde=float(sde)))
         phase = (star.time - t0) % period
         use &= np.minimum(phase, period - phase) >= dur  # masks |t - t_mid| < D_bls at every predicted transit
