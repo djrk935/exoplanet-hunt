@@ -17,6 +17,7 @@ T_DUO, DT_DUO = START[1] + 8.0, 81.3  # second box in sector 4; t + DT/2 lands o
 T_GAP = (START[1] + 9.0, START[68] + 7.0)
 P_PER, T_PER, D_PER = 3.7, START[1] + 1.3, 0.12
 P_TWO, T_TWO, D_TWO = 5.3, START[1] + 2.1, 0.15  # the second planet of the two-planet star
+P_C, T_C, D_C = 5.5, START[1] + 2.45, 0.15  # the two-signal star's second signal: >= 0.75 d from every first one
 P_HOT, D_HOT = 1.1, 0.1  # the many-transit star
 P_FAR = 87.14  # the far-transit star: transits in sectors 1 and 4, and in sector 68, 21 periods on
 P_SHORT, T_SHORT, D_SHORT = 1.3, START[1] + 0.7, 0.08  # a BLS-only short-period signal
@@ -145,6 +146,14 @@ def weak_duo_star():
     return _star(114, [1, 4], lambda t: box(t, T_DUO, d, 235e-6) * box(t, T_DUO + DT_DUO, d, 235e-6), seed=904)
 
 
+@pytest.fixture(scope="module")
+def two_signal_star():
+    # two strong periodic signals of similar depth and duration, so one transit of each is a consistent pair
+    first = lambda t: box((t - T_PER + P_PER / 2) % P_PER - P_PER / 2, 0.0, D_PER, 1500e-6)
+    second = lambda t: box((t - T_C + P_C / 2) % P_C - P_C / 2, 0.0, D_C, 1200e-6)
+    return _star(115, [1, 2], lambda t: first(t) * second(t), seed=12)
+
+
 def test_mono_found(mono_star):
     c = search_star(mono_star)
     assert [x.kind for x in c] == ["mono"] and abs(c[0].t0 - T_MONO) < 0.05
@@ -214,6 +223,30 @@ def test_many_transit_signal_is_one_candidate(many_transit_star):
     longer = [replace(e, duration=1.4 * e.duration) for e in ev[10:13]]  # 3 transits, inconsistent in duration
     (p,) = link_events(many_transit_star, ev[:10] + longer + ev[13:])
     assert p.kind == "periodic" and not [e for e in p.events if e in longer]
+
+
+def test_transits_of_two_periodic_signals_make_no_duo(two_signal_star):
+    # a pair made of one transit of each signal has each event in a periodic candidate, so it is no duo (R33)
+    linked = link_events(two_signal_star, find_events(two_signal_star))
+    assert [x.kind for x in linked] == ["periodic", "periodic"]
+    c = search_star(two_signal_star)
+    assert [x.kind for x in c] == ["periodic", "periodic"]
+    p = sorted(x.period for x in c)
+    assert abs(p[0] / P_PER - 1) < 0.01 and abs(p[1] / P_C - 1) < 0.01
+
+
+def test_search_star_drops_a_duo_across_two_periodic_candidates(mono_star, monkeypatch):
+    # one event belongs to a linked candidate and the other to a BLS one, so only search_star's filter sees
+    # that each belongs to a periodic candidate (R33)
+    linked = Candidate(id="", tic=101, kind="periodic", events=[], period=3.7, aliases=[], t0=1326.6, duration=0.2,
+                       depth=1e-3, snr=30.0, sde=None)
+    bls = replace(linked, period=5.3, t0=1327.4, sde=12.0)
+    a, b = _ev(1326.6 + 2 * 3.7, 1), _ev(1327.4 + 6 * 5.3, 2)
+    duo = replace(linked, kind="duo", events=[a, b], period=b.t0 - a.t0, aliases=[b.t0 - a.t0], t0=a.t0)
+    monkeypatch.setattr(search, "find_events", lambda star: [a, b])
+    monkeypatch.setattr(search, "link_events", lambda star, events: [linked, duo])
+    monkeypatch.setattr(search, "find_periodic", lambda star: [bls])
+    assert [x.kind for x in search_star(mono_star)] == ["periodic", "periodic"]
 
 
 def _ev(t0, sector, depth=1e-3):

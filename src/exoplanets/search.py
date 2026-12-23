@@ -329,9 +329,9 @@ def _assign_ids(cands):
 def link_events(star, events):
     """Periodic candidates from links over >= min_transits distinct epochs, repeated on the events left over
     (an accepted link takes its members and every other event that belongs to it), then a duo for every pair
-    of events in different sectors that passes duo_each, duo_combined and the consistency test, keeps at
-    least one alias and is not inside one periodic candidate. Trial periods of links and duo aliases pass the
-    same data check; a duo's period is its longest surviving alias."""
+    of events in different sectors that passes duo_each, duo_combined and the consistency test, has an event
+    that belongs to no periodic candidate and keeps at least one alias. Trial periods of links and duo aliases
+    pass the same data check; a duo's period is its longest surviving alias."""
     th = config.TH
     events = sorted(events, key=lambda e: e.t0)
     ok = _consistency(events)
@@ -347,7 +347,7 @@ def link_events(star, events):
         a, b = events[i], events[j]
         if (a.sector != b.sector and min(a.snr_d, b.snr_d) >= th["duo_each"]
                 and np.hypot(a.snr_d, b.snr_d) >= th["duo_combined"]
-                and not any(_part_of(a, p) and _part_of(b, p) for p in periodic)):
+                and not all(any(_part_of(e, p) for p in periodic) for e in (a, b))):
             duo_pairs.append((i, j))
     aliases = _surviving(star, events, duo_pairs, lambda dt, d: int(dt / (ALIAS_MIN_DURATIONS * d)))
     duos = [_joint(star.tic, "duo", [events[i], events[j]], float(aliases[i, j][0]), aliases[i, j].tolist(),
@@ -422,13 +422,14 @@ def _merge(bls, linked):
 
 
 def search_star(star):
-    """Candidates of one star in the order periodic, duo, mono. Duos inside a periodic candidate are dropped;
-    events with snr_d >= mono_candidate outside every duo and periodic candidate become monos."""
+    """Candidates of one star in the order periodic, duo, mono. A duo whose events each belong to a periodic
+    candidate, the same one or two different ones, is dropped; events with snr_d >= mono_candidate outside every
+    duo and periodic candidate become monos."""
     events = find_events(star)
     linked = link_events(star, events)
     periodic = _merge(find_periodic(star), [c for c in linked if c.kind == "periodic"])
     duos = [c for c in linked
-            if c.kind == "duo" and not any(all(_part_of(e, p) for e in c.events) for p in periodic)]
+            if c.kind == "duo" and not all(any(_part_of(e, p) for p in periodic) for e in c.events)]
     in_duo = [e for c in duos for e in c.events]
     monos = [_joint(star.tic, "mono", [e], None, [], e.t0) for e in events
              if e.snr_d >= config.TH["mono_candidate"] and e not in in_duo
