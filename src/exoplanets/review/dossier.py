@@ -5,8 +5,8 @@ from pathlib import Path
 
 from .. import timeconv
 from . import plots
-from .build import CHECK_HEAD, EVENT_HEAD, FIGURES, NOVELTY_HEAD, check_rows, event_rows, identity, load_run, \
-    novelty_rows, num, period_text, epoch_text, verdict_text, warnings
+from .build import CHECK_HEAD, EVENT_HEAD, FIGURES, NO_ROWS, NOVELTY_HEAD, OFFSET_NOTE, check_rows, event_rows, \
+    identity, load_run, novelty_rows, num, period_text, epoch_text, verdict_text, warnings
 
 NOTE_MAX = 120
 ROUTES = ("Planet Hunters TESS", "TSTPC", "exofop-support@ipac.caltech.edu", "TFOP membership", "a paper")
@@ -63,7 +63,8 @@ def write_dossier(run_dir, cand_id):
     cand_rows += [("Epoch (BJD_TDB)", epoch_text(item)), ("Depth (ppm)", f"{a['depth'] * 1e6:.0f}"),
                   ("Duration (h)", f"{a['T'] * 24:.2f}"), ("SNR", f"{c.snr:.1f}"), ("SDE", num(c.sde, ".1f")),
                   ("Checks verdict", verdict_text(item)), ("Novelty label", item.label)]
-    nov = (md_table(NOVELTY_HEAD, novelty_rows(item.matches)) if item.matches else "No matching catalog rows.\n")
+    nov = (OFFSET_NOTE + "\n\n" + md_table(NOVELTY_HEAD, novelty_rows(item.matches)) if item.matches
+           else NO_ROWS + "\n")
     parts = [f"# Evidence report: {cand_id}\n\nWritten {now.strftime('%Y-%m-%d')} (UTC) from run {run_dir.name}.\n",
              "## Reporting\n\n" + REPORTING + "\n\n" + "".join(f"- {r}\n" for r in ROUTES)
              + "\nBefore any upload, complete these fields of the ExoFOP row: `USERNAME` in `tag`, the `paper` URL, "

@@ -113,8 +113,20 @@ def test_rows_list_every_same_star_row_with_offsets():
     assert toi["offset_sigma"] == pytest.approx(1.7 / math.hypot(0.002, 50 * 0.001))  # cycle 50
     assert single["offset_h"] == pytest.approx(511.7 * 24) and single["offset_sigma"] is None
     assert tce["offset_h"] == pytest.approx(1.7 * 24) and tce["offset_sigma"] is None
-    per = cand("periodic", [ev(2000.0), ev(2010.3), ev(2019.9)], period=9.95)  # largest offset over the events
-    assert label(per, k, t)[1][0]["offset_h"] == pytest.approx(0.3 * 24)
+    toi, single, tce = label(cand("periodic", [ev(2000.0), ev(2010.3), ev(2019.9)], period=9.95), k, t)[1]
+    # a row that matches events shows the matched event farthest from its predicted transit (2019.9, cycle 52) ...
+    assert toi["events"] == [0, 2] and toi["offset_h"] == pytest.approx(-0.1 * 24)
+    assert toi["offset_sigma"] == pytest.approx(-0.1 / math.hypot(0.002, 52 * 0.001))
+    # ... and a row that matches none the event nearest to one
+    assert single["events"] == [] and single["offset_h"] == pytest.approx(510.0 * 24)
+
+
+def test_offset_in_hours_and_in_sigma_is_one_events():
+    # the event farthest in hours (cycle 50, 3 sigma_t) is not the one farthest in sigma (cycle 0, 30 sigma_t)
+    lab, rows = label(cand("duo", [ev(1500.06), ev(2000.15)], period=500.09), known(PL | ERR), EMPTY_T)
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["events"] == [0, 1]
+    assert rows[0]["offset_h"] == pytest.approx(0.15 * 24)
+    assert rows[0]["offset_sigma"] == pytest.approx(0.15 / math.hypot(0.002, 50 * 0.001))
 
 
 def test_mono_or_duo_overlapping_a_predicted_transit_is_flagged_not_known():

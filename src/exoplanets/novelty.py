@@ -82,18 +82,18 @@ def _match(row, times, d_cand, fallback_d, period=None, multipliers=MULTIPLIERS)
 
 def _evidence(row, times, durs, matched, overlap):
     """What the review shows of one row against the candidate's events (durs: the durations they were matched with):
-    offset_h, the signed offset from the row's nearest predicted transit with the largest size over the events
-    (hours), and offset_sigma, the largest in units of the row's timing error there (None without one);
-    too_uncertain, True when an event the row does not match lies inside tol + 3 sigma_t but outside the tol the cap
-    allows (R62a: ephemeris too uncertain); overlaps, the unmatched events whose box overlaps the row's predicted
-    transit (only when overlap is set: known rows against a mono or duo, R62c)."""
+    offset_h and offset_sigma, one event's signed offset from the row's nearest predicted transit in hours and in
+    units of the row's timing error there (None without one): the matched event farthest from it, or, when the row
+    matches no event, the event nearest to it; too_uncertain, True when an event the row does not match lies inside
+    tol + 3 sigma_t but outside the tol the cap allows (R62a: ephemeris too uncertain); overlaps, the unmatched events
+    whose box overlaps the row's predicted transit (only when overlap is set: known rows against a mono or duo,
+    R62c)."""
     out = dict(offset_h=None, offset_sigma=None, too_uncertain=False, overlaps=[])
     p, e = row.get("period_d"), row.get("epoch_bjd")
     if not _finite(e):
         return out
     e = bjd_to_btjd(e)
     tm = [_timing(row, t, e, p) for t in times]
-    z = [off / sig for off, sig in tm if sig > 0]
     matched = set(matched)
     free = [i for i in range(len(times)) if i not in matched]
     d_row = _row_duration(row)
@@ -102,7 +102,9 @@ def _evidence(row, times, durs, matched, overlap):
         w = TIMING_SIGMAS * tm[i][1]
         return w > TIMING_CAP * p and abs(tm[i][0]) < max(0.5 * (d_row or durs[i]), ONE_HOUR) + w
 
-    out.update(offset_h=max((off for off, _ in tm), key=abs) * 24, offset_sigma=max(z, key=abs) if z else None,
+    size = lambda i: abs(tm[i][0])
+    off, sig = tm[max(matched, key=size) if matched else min(free, key=size)]
+    out.update(offset_h=off * 24, offset_sigma=off / sig if sig > 0 else None,
                too_uncertain=has_period(p) and any(capped(i) for i in free))
     if overlap:
         out["overlaps"] = [i for i in free if abs(tm[i][0]) < (durs[i] + (d_row or durs[i])) / 2]

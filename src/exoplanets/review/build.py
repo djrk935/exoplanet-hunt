@@ -305,8 +305,8 @@ def _row_note(m):
 
 
 def novelty_rows(matches):
-    """One row per catalog row of the star: the events it matches with their multipliers m, and the offset from its
-    nearest predicted transit, the largest over the events, in hours and in its timing sigma."""
+    """One row per catalog row of the star: the events it matches with their multipliers m, and one event's offset
+    from its nearest predicted transit (OFFSET_NOTE)."""
     return [[m.get("kind"), m.get("name") or m.get("source_file") or "", m.get("label"), m.get("disposition") or "",
              num(m.get("period_d"), ".5f"), num(m.get("epoch_bjd"), ".4f"), num(m.get("duration_h"), ".2f"),
              num(m.get("depth_ppm"), ".0f"), _harmonics(m.get("m")),
@@ -317,6 +317,9 @@ def novelty_rows(matches):
 
 NOVELTY_HEAD = ["Kind", "Name", "Label", "Disposition", "Period (d)", "Epoch (BJD)", "Duration (h)", "Depth (ppm)",
                 "Harmonic m", "Events", "Offset (h)", "Offset (σ)", "Note"]
+OFFSET_NOTE = ("Offset: from the row's nearest predicted transit, in hours and in units of the row's timing error, for "
+               "the matched event farthest from it, or the event nearest to it when the row matches none.")
+NO_ROWS = "No catalog row for this star."
 
 
 def link(cid, text=None):
@@ -363,7 +366,7 @@ def candidate_page(item, shown=None):
     figs = "".join(
         f'<figure><img src="{esc(urllib.parse.quote(c.id))}/{n}.png" alt="{esc(c.id + ": " + cap)}">'
         f"<figcaption>{esc(cap)}</figcaption></figure>\n" for n, cap in FIGURES)
-    nov = f"Catalog snapshot {item.catalog_day}" if item.matches else "No matching catalog rows"
+    nov = f"Catalog snapshot {item.catalog_day}. {OFFSET_NOTE}"
     warn = warnings(item)
     wh = "<h2>Warnings</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in warn) + "</ul>" if warn else ""
     body = (f'<p><a href="index.html">Back to the index</a></p><h1>{esc(c.id)}</h1>\n' + decision_form(c.id)
@@ -372,7 +375,7 @@ def candidate_page(item, shown=None):
             + "<h2>Plots</h2>" + figs
             + "<h2>Checks</h2>" + table(CHECK_HEAD, check_rows(item.results), row_head=True)
             + "<h2>Novelty</h2>" + (table(NOVELTY_HEAD, novelty_rows(item.matches), nov) if item.matches
-                                    else f"<p>{esc(nov)}.</p>")
+                                    else f"<p>{esc(NO_ROWS)}</p>")
             + "<h2>Transit events</h2>" + table(EVENT_HEAD, event_rows(item)) + wh)
     return body
 

@@ -244,8 +244,12 @@ def test_novelty_lists_every_row_with_offsets_and_warns_on_overlaps(tmp_run):
     report = write_dossier(tmp_run, f"{TIC}-mono").read_text(encoding="utf-8")
     for text in (page, report):
         assert "Offset (h)" in text and "-1.25" in text and "-40.0" in text and "+30.00" in text
+        assert "the matched event farthest from it, or the event nearest to it when the row matches none" in text
         assert "ephemeris too uncertain" in text and "1, 0.5" in text
         assert "Overlaps the predicted transit of TOI-9.01 (KNOWN-PLANET), event 1" in text
+    duo = (tmp_run / "review" / f"{TIC}-duo.html").read_text(encoding="utf-8")  # its star has no catalog row
+    assert "No catalog row for this star." in duo
+    assert "No catalog row for this star." in write_dossier(tmp_run, f"{TIC}-duo").read_text(encoding="utf-8")
     periodic = (tmp_run / "review" / f"{TIC}-periodic.html").read_text(encoding="utf-8")
     assert "<td>1</td><td>1, 2</td><td>n/a</td>" in periodic  # a row written before the offsets: one m, no offset
 
