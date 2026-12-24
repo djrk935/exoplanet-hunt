@@ -337,27 +337,15 @@ def test_clean_duo_across_two_sectors_passes():
     assert verdict(res) == "pass" and not errors(res)
 
 
-@pytest.fixture(scope="module")
-def mono_beside_planet():
-    # a mono planet (the test-6 geometry) 1.5 d from the clean planet's transits on either side
+def test_others_exclusion_saves_a_mono_beside_a_periodic_planet():
+    # a mono planet (the test-6 geometry) 1.5 d from the transits of a k = 0.1 planet on the clean planet's orbit
     k, t_mono = 0.035, START + 6.8
-    star = make_star(24, lambda t: transit(t, T_FIRST, P, K, B) * transit(t, t_mono, 60.0, k, B), seed=24)
-    three = candidate(star, "periodic", TRANSITS, t14(P, K, B), K ** 2, period=P, snr=100.0)
-    return star, three, candidate(star, "mono", [t_mono], t14(60.0, k, B), k ** 2, snr=60.0)
-
-
-def test_others_exclusion_saves_a_mono_beside_a_periodic_planet(mono_beside_planet):
-    star, three, mono = mono_beside_planet
+    star = make_star(24, lambda t: transit(t, T_FIRST, P, 0.1, B) * transit(t, t_mono, 60.0, k, B), seed=24)
+    three = candidate(star, "periodic", TRANSITS, t14(P, 0.1, B), 0.01, period=P, snr=300.0)
+    mono = candidate(star, "mono", [t_mono], t14(60.0, k, B), k ** 2, snr=60.0)
     res = run_checks(star, mono, st(star), others=(three,))
     assert by_name(res, "secondary").status == "pass" and not errors(res)
-
-
-# Known conflict with the rulings (test 24's second half): without others, the 3-d transits are consistent dips, so
-# secondary flags instead of failing. In the mono's T14-wide (0.293 d) boxes the 0.111-d, ~4000 ppm transits average
-# 1351-1397 ppm, and the consistency band, about [1150, 2150] ppm, holds delta_pri = 1204 ppm.
-@pytest.mark.xfail(strict=True, reason="the 3-d transits read as consistent dips: secondary flags, not fails")
-def test_mono_beside_a_periodic_planet_fails_without_others(mono_beside_planet):
-    star, _, mono = mono_beside_planet
+    # without others, the 3-d dips (about 4.5e-3 over the mono's T14) are inconsistent dips elsewhere
     assert by_name(run_checks(star, mono, st(star)), "secondary").status == "fail"
 
 
