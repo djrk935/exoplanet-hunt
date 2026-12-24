@@ -22,8 +22,8 @@ TH = dict(
     mono_candidate=10.5,
     duo_each=7.0,
     # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): never binds next to duo_each, as hypot(7, 7) is
-    # 9.9; 10.0 ties, 10.5 loses a calib planet, 11.0 removes the last null FA but loses an injection and an SNR >= 15
-    # calib planet
+    # 9.9; 10.0 ties, 10.5 loses a calib planet (overall, not at SNR >= 15), 11.0 removes the last null FA but loses an
+    # injection and an SNR >= 15 calib planet
     duo_combined=9.8,
     sde=9.0,
     periodic_snr=7.1,
