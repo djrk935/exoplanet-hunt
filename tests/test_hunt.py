@@ -1,0 +1,138 @@
+"""Hunt: star selection, the durable run and the review filter. No network."""
+import json
+
+import numpy as np
+import pandas as pd
+import pytest
+
+from exoplanets import blindtest, catalogs, config, fetch, hunt, search
+from synth import noisy_flux
+from test_blindtest import DAY, planet_flux, setup_run, write_manifest
+from test_review import built, tmp_run  # noqa: F401  (fixtures)
+
+
+def tmag_table(tmags):
+    return lambda tics: pd.DataFrame({"tic": np.array(sorted(tics), dtype=np.int64),
+                                      "tmag": [tmags[t] for t in sorted(tics)]}).reindex(columns=catalogs.TIC_COLS)
+
+
+def test_select_cuts_draws_and_writes_targets(tmp_data, monkeypatch):
+    # stars 1-5 have 12 sectors, 6-8 have 3; star 4 is faint, star 5 has no Tmag
+    write_manifest(tmp_data, {**{t: list(range(1, 13)) for t in range(1, 6)}, **{t: [1, 2, 3] for t in (6, 7, 8)}})
+    asked = []
+    tm = tmag_table({1: 9.0, 2: 10.0, 3: 13.0, 4: 13.5, 5: np.nan})
+    monkeypatch.setattr(catalogs, "fetch_tic_params", lambda tics: asked.append(sorted(tics)) or tm(tics))
+    out = hunt.select(min_sectors=10, max_tmag=13, limit=2, seed=1)
+    assert asked == [[1, 2, 3, 4, 5]]  # TIC parameters only for stars that pass the sector cut
+    t = pd.read_csv(tmp_data / "hunt" / "targets.csv", dtype={"sectors": str})
+    assert list(t.columns) == ["tic", "sectors", "tmag", "n_sectors"]
+    assert len(t) == 2 and set(t.tic) <= {1, 2, 3} and list(t.tic) == sorted(t.tic)
+    assert (t.sectors == " ".join(map(str, range(1, 13)))).all() and (t.n_sectors == 12).all()
+    assert out["n_stars"] == 2 and out["n_files"] == 24
+    assert out["gb"] == pytest.approx(24 * 2.0e6 / 1e9)  # no FITS under raw: 2.0 MB per file
+    assert hunt.select(min_sectors=10, max_tmag=13, limit=2, seed=1) == out  # seeded
+    drawn = set()
+    for seed in range(12):  # random, not most-sectors-first: other seeds draw other pairs
+        hunt.select(10, 13, 2, seed=seed)
+        drawn.add(tuple(pd.read_csv(tmp_data / "hunt" / "targets.csv").tic))
+    assert len(drawn) > 1
+
+
+def test_select_estimates_size_from_fits_on_disk(tmp_data, monkeypatch):
+    write_manifest(tmp_data, {1: list(range(1, 11))})
+    monkeypatch.setattr(catalogs, "fetch_tic_params", tmag_table({1: 9.0}))
+    raw = tmp_data / "raw" / "x"
+    raw.mkdir(parents=True)
+    (raw / "a.fits").write_bytes(b"0" * 1000)
+    (raw / "b.fits").write_bytes(b"0" * 3000)
+    (raw / "c.fits.part").write_bytes(b"0" * 99999)
+    assert hunt.select(10, 13, 5, seed=1)["gb"] == pytest.approx(10 * 2000 / 1e9)
+
+
+RUN_FILES = ["run.json", "stellar.jsonl", "candidates.jsonl", "checks.jsonl", "novelty.jsonl", "timing.csv"]
+STARS = {111: planet_flux, 222: lambda t: noisy_flux(t, seed=3), 333: None}  # 333 is a corrupt file
+
+
+def setup_hunt(tmp_data, monkeypatch, stars=STARS):
+    setup_run(tmp_data, monkeypatch, stars)
+    d = tmp_data / "hunt"
+    d.mkdir()
+    pd.DataFrame({"tic": list(stars), "sectors": ["1"] * len(stars), "tmag": 9.0, "n_sectors": 1}
+                 ).to_csv(d / "targets.csv", index=False)
+
+
+def outputs(run_dir):
+    return {f: (run_dir / f).read_text() for f in RUN_FILES[1:] if f != "timing.csv"} | {
+        "tics": list(pd.read_csv(run_dir / "timing.csv").tic)}
+
+
+def test_run_downloads_in_batches_and_writes_the_run_files(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    batches = []
+    monkeypatch.setattr(fetch, "download", lambda urls, *a, **k: batches.append(len(urls)))
+    run_dir = hunt.run("h1", batch=2)
+    assert batches == [2, 1] and run_dir == tmp_data / "runs" / "h1"
+    for f in RUN_FILES:
+        assert (run_dir / f).exists(), f
+    assert not (run_dir / "inverted").exists()
+    meta = json.loads((run_dir / "run.json").read_text())
+    assert meta["set_name"] == "hunt" and meta["catalog_day"] == DAY and meta["invert"] is False
+    assert meta["n_stars"] == 3
+    err = [json.loads(x) for x in (run_dir / "errors.jsonl").read_text().splitlines()]
+    assert [e["tic"] for e in err] == [333] and err[0]["stage"] == "prepare"
+    assert list(pd.read_csv(run_dir / "timing.csv").tic) == [111, 222]
+    assert [json.loads(x)["tic"] for x in (run_dir / "stellar.jsonl").read_text().splitlines()] == [111, 222, 333]
+    assert any(c.tic == 111 for c in search.read_candidates(run_dir))
+
+
+def test_interrupted_run_resumes_and_matches_a_clean_run(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    clean = outputs(hunt.run("clean", batch=1))
+    real, calls = blindtest.process_star, []
+
+    def flaky(tic, *a, **k):
+        calls.append(tic)
+        if tic == 222 and len(calls) == 2:
+            raise KeyboardInterrupt
+        return real(tic, *a, **k)
+
+    monkeypatch.setattr(blindtest, "process_star", flaky)
+    with pytest.raises(KeyboardInterrupt):
+        hunt.run("h2", batch=1)
+    run_dir = tmp_data / "runs" / "h2"
+    assert outputs(run_dir)["tics"] == [111]  # the finished star is already in the run files
+    (run_dir / "stars" / ".333.tmp").mkdir()  # debris of a crash during a commit
+    calls.clear()
+    hunt.run("h2", batch=1)
+    assert calls == [222, 333]  # 111 is not run again
+    assert outputs(run_dir) == clean
+    calls.clear()
+    hunt.run("h2", batch=1)
+    assert calls == [] and outputs(run_dir) == clean
+
+
+def test_run_refuses_an_existing_run_that_is_not_a_hunt(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    (tmp_data / "runs" / "calib-1").mkdir(parents=True)
+    (tmp_data / "runs" / "calib-1" / "run.json").write_text(json.dumps({"set_name": "calib"}))
+    with pytest.raises(FileExistsError):
+        hunt.run("calib-1")
+
+
+def test_review_of_a_hunt_run_has_only_new_candidates_that_do_not_fail(tmp_run):
+    from dataclasses import replace
+    from exoplanets.checks import read_checks, write_checks
+    from exoplanets.novelty import write_labels
+    from exoplanets.review.build import build_review
+    from test_review import TIC
+    p, d, m = f"{TIC}-periodic", f"{TIC}-duo", f"{TIC}-mono"
+    res = read_checks(tmp_run)
+    res[m] = [replace(r, status="fail") for r in res[m]]  # a NEW candidate that fails
+    write_checks(tmp_run, res)
+    write_labels(tmp_run, {p: ("KNOWN-CANDIDATE", []), d: ("NEW-BUT-TCE-EXISTS", []), m: ("NEW", [])})
+    meta = json.loads((tmp_run / "run.json").read_text())
+    text = build_review(tmp_run).read_text()  # not a hunt run: everything is reviewed
+    assert all(f'href="{c}.html"' in text for c in (p, d, m))
+    (tmp_run / "run.json").write_text(json.dumps(meta | {"set_name": "hunt"}))
+    text = build_review(tmp_run).read_text()
+    assert f'href="{d}.html"' in text and p not in text and m not in text and "1 candidates" in text

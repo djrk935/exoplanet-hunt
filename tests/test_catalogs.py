@@ -171,3 +171,22 @@ def test_live_catalog_sizes(tmp_data):
     today = date.today().isoformat()
     catalogs.fetch_catalogs(today)
     assert len(catalogs.load_known(today)) > 15000
+
+
+def test_tic_params_keep_finished_batches_when_a_query_fails(tmp_data, monkeypatch):
+    calls = []
+
+    def q(**kw):
+        calls.append(1)
+        if len(calls) == 3:
+            raise ConnectionError("MAST down")
+        return Table({"ID": [str(i) for i in kw["ID"]], "rad": [1.0] * len(kw["ID"]), "mass": [1.0] * len(kw["ID"]),
+                      "rho": [1.0] * len(kw["ID"]), "Teff": [5000.0] * len(kw["ID"]),
+                      "Tmag": [10.0] * len(kw["ID"]), "contratio": [0.0] * len(kw["ID"]),
+                      "lumclass": ["DWARF"] * len(kw["ID"])})
+
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", q)
+    with pytest.raises(ConnectionError):
+        catalogs.fetch_tic_params(list(range(1, 1501)))
+    calls.clear()
+    assert len(catalogs.fetch_tic_params(list(range(1, 1501)))) == 1500 and len(calls) == 1  # only batch 3 redone

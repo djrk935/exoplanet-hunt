@@ -129,9 +129,13 @@ class Item:
     peers: list
 
 
-def load_run(run_dir, only=None):
+HUNT_LABELS = ("NEW", "NEW-BUT-TCE-EXISTS")
+
+
+def load_run(run_dir, only=None, hunt=False):
     """The candidates of a run directory as Items, in candidates.jsonl order, or just the one with id `only` (analysed
-    alone; ValueError when it is unknown); ValueError when run.json or a check or novelty line is missing."""
+    alone; ValueError when it is unknown), or with hunt=True only those labelled NEW or NEW-BUT-TCE-EXISTS whose
+    verdict is not fail; ValueError when run.json or a check or novelty line is missing."""
     run_dir = Path(run_dir)
     try:
         day = json.loads((run_dir / "run.json").read_text())["catalog_day"]
@@ -147,6 +151,8 @@ def load_run(run_dir, only=None):
         if only not in {c.id for c in cands}:
             raise ValueError(f"unknown candidate id: {only}")
         cands = [c for c in cands if c.id == only]
+    if hunt:
+        cands = [c for c in cands if labs[c.id][0] in HUNT_LABELS and checks.verdict(res[c.id]) != "fail"]
     path = run_dir / "stellar.jsonl"
     rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
     stellar = {int(r["tic"]): r for r in rows}
@@ -317,9 +323,11 @@ def candidate_page(item):
 
 
 def build_review(run_dir):
-    """Write run_dir/review/index.html, one page per candidate and its PNGs; returns the index path."""
+    """Write run_dir/review/index.html, one page per candidate and its PNGs; returns the index path. A hunt run
+    (set_name "hunt" in run.json) reviews only its NEW candidates that do not fail."""
     run_dir = Path(run_dir)
-    items = load_run(run_dir)
+    meta = json.loads((run_dir / "run.json").read_text()) if (run_dir / "run.json").exists() else {}
+    items = load_run(run_dir, hunt=meta.get("set_name") == "hunt")
     ordered = order(items)
     out = run_dir / "review"
     out.mkdir(exist_ok=True)

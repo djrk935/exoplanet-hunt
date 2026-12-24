@@ -7,7 +7,7 @@ from pathlib import Path
 
 import pandas as pd
 
-from . import _core, blindtest, catalogs, config, fetch, manifest, prepare
+from . import _core, blindtest, catalogs, config, fetch, hunt, manifest, prepare
 from .review import build as review_build, dossier, server
 
 
@@ -70,6 +70,15 @@ def _parser():
     s = sub.add_parser("serve", help="serve the review pages and record decisions")
     s.add_argument("run")
     s.add_argument("--port", type=int, default=8765)
+    h = sub.add_parser("hunt", help="pick multi-sector stars and run the pipeline on all their sectors").add_subparsers(
+        dest="hunt", required=True)
+    s = h.add_parser("select", help="draw the stars into DATA_DIR/hunt/targets.csv and estimate the download")
+    s.add_argument("--min-sectors", type=int, default=10)
+    s.add_argument("--max-tmag", type=float, default=13.0)
+    s.add_argument("--limit", type=int, default=1000)
+    s.add_argument("--seed", type=int, default=hunt.DEFAULT_SEED)
+    h.add_parser("run", help="download and process the targets in batches; re-run with the same id to resume"
+                 ).add_argument("--run-id")
     bt = sub.add_parser("blindtest").add_subparsers(dest="bt", required=True)
     s = bt.add_parser("build", help="draw the calib and test sets")
     day(s)
@@ -128,6 +137,11 @@ def main(argv: list[str] | None = None) -> int:
                 print(dossier.write_dossier(run_dir, cid))
     elif a.cmd == "serve":
         server.serve(_run_dir(a.run), a.port)
+    elif a.cmd == "hunt" and a.hunt == "select":
+        r = hunt.select(min_sectors=a.min_sectors, max_tmag=a.max_tmag, limit=a.limit, seed=a.seed)
+        print(f"{r['n_stars']} stars, {r['n_files']} files, about {r['gb']:.1f} GB to download")
+    elif a.cmd == "hunt":
+        print(hunt.run(run_id=a.run_id))
     elif a.bt == "build":
         blindtest.build_sample(a.day or blindtest.latest_day(), seed=a.seed)
     elif a.bt == "run":

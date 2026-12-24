@@ -75,17 +75,14 @@ def fetch_tic_params(tics: list[int]) -> pd.DataFrame:
     want = sorted({int(t) for t in tics})
     have = set(cache.tic)
     todo = [t for t in want if t not in have]
-    new = []
     for i in range(0, len(todo), 500):
         t = Catalogs.query_criteria(catalog="Tic", ID=todo[i : i + 500])
         df = t.to_pandas()  # masked values become NaN
         df = df.rename(columns={"ID": "tic", "Teff": "teff", "Tmag": "tmag"})[TIC_COLS]
         df["tic"] = df["tic"].astype(np.int64)
-        new.append(df)
-    if new:
-        cache = pd.concat(([cache] if len(cache) else []) + new, ignore_index=True).drop_duplicates("tic", keep="last")
+        cache = pd.concat(([cache] if len(cache) else []) + [df], ignore_index=True).drop_duplicates("tic", keep="last")
         path.parent.mkdir(parents=True, exist_ok=True)
-        cache.to_parquet(path)
+        cache.to_parquet(path)  # saved per batch: a failure at batch 50 keeps batches 1-49
     return cache[cache.tic.isin(want)].reset_index(drop=True)
 
 

@@ -62,3 +62,20 @@ def test_score_reads_runs_only_under_data_runs(monkeypatch, tmp_data, capsys):
     assert calls == [("calib", "r1")]
     out = capsys.readouterr().out
     assert "| target |" in out and "later" not in out
+
+
+def test_hunt_select_and_run(monkeypatch, capsys):
+    monkeypatch.setattr(_core, "build_info", lambda: {"debug": False})
+    seen = []
+    monkeypatch.setattr(cli.hunt, "select", lambda *a, **k: seen.append(("select", a, k)) or
+                        {"n_stars": 1000, "n_files": 20000, "gb": 39.2})
+    monkeypatch.setattr(cli.hunt, "run", lambda *a, **k: seen.append(("run", a, k)) or config.DATA_DIR / "runs" / "h")
+    assert cli.main(["hunt", "select"]) == 0
+    assert seen[-1] == ("select", (), dict(min_sectors=10, max_tmag=13.0, limit=1000, seed=cli.hunt.DEFAULT_SEED))
+    out = capsys.readouterr().out
+    assert "1000 stars" in out and "20000 files" in out and "39.2 GB" in out
+    assert cli.main(["hunt", "select", "--min-sectors", "5", "--max-tmag", "11", "--limit", "7", "--seed", "3"]) == 0
+    assert seen[-1][2] == dict(min_sectors=5, max_tmag=11.0, limit=7, seed=3)
+    assert cli.main(["hunt", "run", "--run-id", "h"]) == 0
+    assert seen[-1] == ("run", (), dict(run_id="h"))
+    assert str(config.DATA_DIR / "runs" / "h") in capsys.readouterr().out

@@ -5,6 +5,7 @@ import math
 import os
 import time
 import warnings
+from collections import Counter
 from contextlib import contextmanager
 from dataclasses import replace
 from datetime import datetime, timezone
@@ -160,7 +161,7 @@ def _json_row(row):
 
 def star_urls(targets) -> dict[int, list[str]]:
     """{tic: S3 URLs of its sectors}, from the manifest."""
-    dup = sorted({int(t) for t in targets.tic if list(targets.tic).count(t) > 1})
+    dup = sorted(int(t) for t, n in Counter(targets.tic).items() if n > 1)
     if dup:
         raise ValueError(f"duplicate TICs in targets: {dup}")
     files = pd.read_parquet(config.DATA_DIR / "manifest" / "files.parquet")
@@ -172,6 +173,32 @@ def star_urls(targets) -> dict[int, list[str]]:
             raise ValueError(f"TIC {tic}: sectors {missing} are not in the manifest")
         urls[int(tic)] = [fetch.s3_url(int(tic), int(s), name[(int(tic), int(s))]) for s in secs]
     return urls
+
+
+def error_row(tic, e) -> dict:
+    return {"tic": tic, "stage": getattr(e, "stage", "unknown"), "error": f"{type(e).__name__}: {e}"}
+
+
+def process_star(tic, paths, stellar, known, tces, invert=True) -> dict:
+    """Prepare, search, check and label one star (and its flux-inverted copy): {cands, chk, nov, icands, ichk,
+    timing}. A failing stage raises with .stage set."""
+    times, icands, ichk = {}, [], {}
+    with _stage(times, "prepare"):
+        prepare.prepare_star(tic, paths)
+        star = prepare.load_star(tic)
+    with _stage(times, "search"):
+        found = search.search_star(star)
+    with _stage(times, "checks"):
+        chk = _checks_for(star, found, stellar)
+    with _stage(times, "novelty"):
+        nov = {c.id: novelty.label(c, known, tces) for c in found}
+    if invert:
+        with _stage(times, "invert"):
+            inv = _flip(star)
+            icands = search.search_star(inv)
+            ichk = _checks_for(inv, icands, stellar)
+    timing = {"tic": tic, **{f"{s}_s": times.get(s, 0.0) for s in STAGES}, "total_s": sum(times.values())}
+    return dict(cands=found, chk=chk, nov=nov, icands=icands, ichk=ichk, timing=timing)
 
 
 def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors=None) -> Path:
@@ -186,43 +213,27 @@ def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors
     tics = list(urls)
     params = catalogs.fetch_tic_params(tics)
     rows = {int(r["tic"]): r for r in params.to_dict("records")}
-    do_invert = invert
     cands, chk, nov, icands, ichk, timing, errors = [], {}, {}, [], {}, [], []
     for tic in tics:
-        times, stellar = {}, rows.get(tic)
         try:
-            with _stage(times, "prepare"):
-                prepare.prepare_star(tic, [fetch.local_path(u) for u in urls[tic]])
-                star = prepare.load_star(tic)
-            with _stage(times, "search"):
-                found = search.search_star(star)
-            with _stage(times, "checks"):
-                found_chk = _checks_for(star, found, stellar)
-            with _stage(times, "novelty"):
-                found_nov = {c.id: novelty.label(c, known, tces) for c in found}
-            if do_invert:
-                with _stage(times, "invert"):
-                    inv = _flip(star)
-                    inv_found = search.search_star(inv)
-                    inv_chk = _checks_for(inv, inv_found, stellar)
+            r = process_star(tic, [fetch.local_path(u) for u in urls[tic]], rows.get(tic), known, tces, invert)
         except (KeyboardInterrupt, SystemExit):
             raise
         except BaseException as e:  # a Rust panic derives from BaseException
-            errors.append({"tic": tic, "stage": getattr(e, "stage", "unknown"), "error": f"{type(e).__name__}: {e}"})
+            errors.append(error_row(tic, e))
             print(f"TIC {tic}: {errors[-1]['stage']} failed, {errors[-1]['error']}")
             continue
-        cands += found
-        chk |= found_chk
-        nov |= found_nov
-        if do_invert:
-            icands += inv_found
-            ichk |= inv_chk
-        timing.append({"tic": tic, **{f"{s}_s": times.get(s, 0.0) for s in STAGES}, "total_s": sum(times.values())})
+        cands += r["cands"]
+        chk |= r["chk"]
+        nov |= r["nov"]
+        icands += r["icands"]
+        ichk |= r["ichk"]
+        timing.append(r["timing"])
 
     search.write_candidates(run_dir, cands)
     checks.write_checks(run_dir, chk)
     novelty.write_labels(run_dir, nov)
-    if do_invert:
+    if invert:
         search.write_candidates(run_dir / "inverted", icands)
         checks.write_checks(run_dir / "inverted", ichk)
     _write(run_dir / "timing.csv", pd.DataFrame(timing, columns=TIMING_COLS).to_csv(index=False))
@@ -234,7 +245,7 @@ def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors
     _write(run_dir / "run.json", json.dumps({
         "catalog_day": day, "set_name": set_name, "run_id": run_id,
         "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "n_stars": len(tics),
-        "max_sectors": max_sectors or max((len(s) for s in targets.sectors), default=0), "invert": do_invert,
+        "max_sectors": max_sectors or max((len(s) for s in targets.sectors), default=0), "invert": invert,
         "build_info": _core.build_info()}, indent=1))
     return run_dir
 

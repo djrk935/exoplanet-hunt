@@ -481,3 +481,15 @@ def test_run_records_panics_and_rejects_duplicates(tmp_data, monkeypatch):
     assert len(err) == 1 and err[0]["stage"] == "search" and "Panic" in err[0]["error"]
     with pytest.raises(ValueError, match="222"):
         blindtest.run_targets(pd.DataFrame({"tic": [222, 222], "sectors": [[1], [1]]}), "r6", DAY)
+
+
+def test_star_urls_duplicate_check_is_linear(tmp_data):
+    import time
+    n = 40_000
+    write_manifest(tmp_data, {t: [1] for t in range(1, n + 1)})
+    targets = pd.DataFrame({"tic": list(range(1, n + 1)), "sectors": [[1]] * n})
+    t0 = time.monotonic()
+    assert len(blindtest.star_urls(targets)) == n
+    assert time.monotonic() - t0 < 10
+    with pytest.raises(ValueError, match=r"duplicate TICs in targets: \[5\]"):
+        blindtest.star_urls(pd.DataFrame({"tic": [5, 6, 5], "sectors": [[1]] * 3}))
