@@ -26,7 +26,8 @@ MEDIAN_EFF = 1.2533  # the sigma of a median over that of a mean, used for N >= 
 BKG_FLOOR = 1e-4  # floor of the null background sigma, as a fraction of the sector's median SAP_BKG
 ARCSEC_PER_PX, CENTROID_FLOOR_ARCSEC = 21.11, 2.5
 SHAPE_HALF_D = 5.0
-STEP_T14, STEP_MIN_D = 3.0, 0.3  # the local step test reads |t - t_e| <= max(3 T14, 0.3 d)
+STEP_T14, STEP_MIN_D = 3.0, 0.3  # the local step test reads |t - t_e| <= H = max(3 T14, 0.3 d)
+STEP_BASE_DEGREE = 3  # its box and step share a cubic baseline in (t - t_e)/H (R36)
 GUARD_K_MAX = 0.25
 R_OVER_A_1D = 0.2375  # R*/a of a 1-d circular orbit about rho* = 1
 CENTRAL_T14_D = 13 / 24  # the central transit of a 1-yr orbit about rho* = 1
@@ -490,24 +491,26 @@ def _background(ctx):
 
 
 def _step_dbic(ctx, te):
-    """BIC_step - BIC_box of section 5's local step test about the event at te, on the normalised PDCSAP."""
+    """BIC_step - BIC_box of section 5's local step test about the event at te, on the normalised PDCSAP, with both
+    models on a cubic baseline in (t - te)/H."""
     st, T, B = ctx.star, ctx.T, ctx.B
-    m = ctx.vg & (np.abs(st.time - te) <= max(STEP_T14 * T, STEP_MIN_D))
+    H = max(STEP_T14 * T, STEP_MIN_D)
+    m = ctx.vg & (np.abs(st.time - te) <= H)
     d = fit.bin_data(st.time[m], st.flux[m], te, B, T)
     sig = fit.robust_sigma(np.diff(d.y)) / np.sqrt(2)
     if not np.isfinite(sig):
         raise _Skip("too few cadences")
     d = replace(d, err=np.full(d.y.size, sig))
+    base = fit.poly_base(d, te, H, STEP_BASE_DEGREE)
     cuts = 1 + np.flatnonzero(np.abs(d.centre[1:] - B / 2 - te) <= T)  # steps at bin edges within T14 of te
     ln_n = float(np.log(d.y.size))
-    step = fit.step_chi2(d, te, slope=True, cuts=cuts) + (fit.N_PARAMS["step"] + 1) * ln_n
-    return step - fit.box_chi2(d, te, T, slope=True) - (fit.N_PARAMS["box"] + 1) * ln_n
+    step = fit.step_chi2(d, base, cuts) + (fit.N_PARAMS["step"] + STEP_BASE_DEGREE) * ln_n  # 6 parameters
+    return step - fit.box_chi2(d, te, T, base) - (fit.N_PARAMS["box"] + STEP_BASE_DEGREE) * ln_n  # 7 parameters
 
 
 def _shape(ctx):
     c, T, th = ctx.cand, ctx.T, THRESH
     dbic = [] if c.kind == "periodic" else [_step_dbic(ctx, te) for te in ctx.transits]
-    # an event without any box of positive depth has BIC_box inf, so dBIC_e = -inf counts as below the threshold
     step_fail = any(x < -th["chk_shape_step_dbic"] for x in dbic)
     notes = [f"dBIC_e {', '.join(f'{x:.1f}' for x in dbic)}"] if dbic else []
     dt, f, err = ctx.shape_data

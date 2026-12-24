@@ -161,14 +161,7 @@ def test_step_shape_fails():
     assert r.status == "fail"
 
 
-# Known conflict with the rulings: at this fixture's 3e-4 noise the local step test (section 5, rule 1) fails three
-# phases, with dBIC_e -506.8 at 0, -inf at pi/2 (no box of positive depth in the raw flux) and -226.9 at pi; 3*pi/2
-# gives +3488. At 1e-3 noise and the same SNR, dBIC_e is above +360 at every phase. The rule is kept as written.
-LOCAL_STEP = pytest.mark.xfail(strict=True, reason="local step test fails a 0.5% variable star at 3e-4 noise")
-
-
-@pytest.mark.parametrize("phase", [pytest.param(0.0, marks=LOCAL_STEP), pytest.param(np.pi / 2, marks=LOCAL_STEP),
-                                   pytest.param(np.pi, marks=LOCAL_STEP), 3 * np.pi / 2])
+@pytest.mark.parametrize("phase", [0.0, np.pi / 2, np.pi, 3 * np.pi / 2])
 def test_variable_star_planet_shape_not_fail(phase):
     # P = 60 d, k = 0.035, b = 0.3 around rho* = 1: T14 ~ 0.293 d, SNR ~ 60, on a 0.5%, 4-d sinusoid
     k, period = 0.035, 60.0

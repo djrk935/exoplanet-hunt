@@ -176,13 +176,27 @@ def _solve(G, rhs, yy):
     return yy - np.einsum("ij,ij->i", theta, rhs), theta
 
 
-def _normal(d, t0, slope, extra, extra_sq, extra_y):
-    """Normal matrices and right-hand sides of a level (and a slope in time about t0) plus one extra regressor per
+def poly_base(d, t0, scale, degree):
+    """A polynomial baseline as per-bin regressors: the mean of x**p over each bin's cadences, p = 0 .. degree, with
+    x = (t - t0) / scale."""
+    x = (d.t - t0) / scale
+    return [np.bincount(d.idx, weights=x ** p, minlength=d.y.size) / d.n for p in range(degree + 1)]
+
+
+def _base_chi2(d, base):
+    """chi2 of the baseline regressors alone, by weighted least squares (flux about its median, as in _normal)."""
+    w, y = d.err ** -2.0, d.y - np.median(d.y)
+    X = np.stack(base, axis=1)
+    rhs = X.T @ (w * y)
+    return float(np.sum(w * y * y) - rhs @ np.linalg.solve(X.T @ (w[:, None] * X), rhs))
+
+
+def _normal(d, base, extra, extra_sq, extra_y):
+    """Normal matrices and right-hand sides of the baseline regressors (per-bin arrays) plus one extra regressor per
     grid point, given the extra's weighted sums over bins: extra(g) = sum_j g_j x_j, extra_sq = sum_j w_j x_j**2 and
     extra_y = sum_j w_j x_j y_j. Flux is taken about its median (chi2 is unchanged), which keeps the sums precise."""
     w = d.err ** -2.0
     y = d.y - np.median(d.y)
-    base = [np.ones(d.y.size)] + ([d.tmean - t0] if slope else [])
     p = len(base)
     G = np.empty((extra_sq.size, p + 1, p + 1))
     rhs = np.empty((extra_sq.size, p + 1))
@@ -196,10 +210,13 @@ def _normal(d, t0, slope, extra, extra_sq, extra_y):
     return G, rhs, np.sum(w * y * y)
 
 
-def box_chi2(d, t0, duration, slope=False):
-    """Smallest chi2 of a box (a level, a depth > 0, a centre within +-0.6 D of t0 and a duration of 0.3-2.5 D, plus a
-    slope when asked) averaged over each bin's cadences: an exact grid over centre (1-min steps) and duration (3%
-    steps) with the linear parameters by weighted least squares at each point; inf when no box holds a dip."""
+def box_chi2(d, t0, duration, base=None):
+    """Smallest chi2 of a box (a depth >= 0, a centre within +-0.6 D of t0 and a duration of 0.3-2.5 D) on a baseline
+    (a level, or the per-bin regressors base), averaged over each bin's cadences: an exact grid over centre (1-min
+    steps) and duration (3% steps) with the linear parameters by weighted least squares at each point. A point whose
+    depth comes out <= 0 takes depth 0, the baseline alone, so the result is always finite (R36)."""
+    base = [np.ones(d.y.size)] if base is None else base
+    floor = _base_chi2(d, base)
     m = int(BOX_HALF * duration / BOX_STEP_D)
     centres = t0 + BOX_STEP_D * np.arange(-m, m + 1)
     n_widths = int(np.log(BOX_DUR_HI / BOX_DUR_LO) / np.log(BOX_RATIO)) + 1
@@ -208,7 +225,7 @@ def box_chi2(d, t0, duration, slope=False):
     lo, hi = np.searchsorted(d.t, c - wd / 2, "right"), np.searchsorted(d.t, c + wd / 2, "left")  # |t - c| < wd/2
     lo, hi = lo[hi > lo], hi[hi > lo]
     if lo.size == 0:
-        return np.inf
+        return floor
     ja, jb = d.idx[lo], d.idx[hi - 1]
     # x_j, the fraction of bin j's cadences inside the box: 1 strictly between ja and jb, partial at both ends
     xa = np.where(ja == jb, hi - lo, d.start[ja] + d.n[ja] - lo) / d.n[ja]
@@ -218,19 +235,22 @@ def box_chi2(d, t0, duration, slope=False):
         cum = np.r_[0.0, np.cumsum(g)]
         return np.where(jb > ja, cum[jb] - cum[ja + 1], 0.0) + g[ja] * xa ** power + g[jb] * xb ** power
 
-    G, rhs, yy = _normal(d, t0, slope, over, over(d.err ** -2.0, 2), over)
+    G, rhs, yy = _normal(d, base, over, over(d.err ** -2.0, 2), over)
     chi2, theta = _solve(G, rhs, yy)
-    return float(np.min(chi2, where=theta[:, -1] < 0, initial=np.inf))  # the box's coefficient is minus its depth
+    # the box's coefficient is minus its depth; a positive-depth fit never beats the baseline-alone floor by less
+    return float(min(np.min(chi2, where=theta[:, -1] < 0, initial=np.inf), floor))
 
 
-def step_chi2(d, t0, slope=False, cuts=None):
-    """Smallest chi2 of two levels (plus a common slope in time about t0 when asked) that change between consecutive
-    bins; cuts holds the first bin of the second level, every bin edge by default; inf when there is none."""
+def step_chi2(d, base=None, cuts=None):
+    """Smallest chi2 of a step between consecutive bins on a baseline (a level, or the per-bin regressors base), so
+    two levels by default; cuts holds the first bin after the step, every bin edge by default; inf when there is
+    none."""
+    base = [np.ones(d.y.size)] if base is None else base
     cuts = np.arange(1, d.y.size) if cuts is None else np.asarray(cuts, dtype=np.int64)
     if cuts.size == 0:
         return np.inf
     after = lambda g: np.cumsum(g[::-1])[::-1][cuts]  # sum over the bins j >= cut
-    G, rhs, yy = _normal(d, t0, slope, after, after(d.err ** -2.0), after)
+    G, rhs, yy = _normal(d, base, after, after(d.err ** -2.0), after)
     chi2, _ = _solve(G, rhs, yy)
     return float(np.min(chi2, where=np.isfinite(chi2), initial=np.inf))
 
@@ -250,5 +270,5 @@ def fit_alternatives(t, f, err, t0, duration, bin_width=None, transit_fit=None, 
         transit_fit = fit_transit(t, f, err, t0, duration, period=period, bin_width=bin_width)
     ln_n = np.log(d.y.size)
     return dict(transit=float(transit_fit["bic"]), box=box_chi2(d, t0, duration) + N_PARAMS["box"] * ln_n,
-                step=step_chi2(d, t0) + N_PARAMS["step"] * ln_n, flat=flat_chi2(d) + N_PARAMS["flat"] * ln_n,
+                step=step_chi2(d) + N_PARAMS["step"] * ln_n, flat=flat_chi2(d) + N_PARAMS["flat"] * ln_n,
                 n_bins=float(d.y.size))
