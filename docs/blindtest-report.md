@@ -1,6 +1,6 @@
 # Blind test report
 
-The method is scored against the targets in [design.md](design.md) ("Success criteria"). The test set was run once and scored once, at commit `ae9fd3a`. **No threshold or code change followed it** (ruling R57 in the project ledger). The hunt code merged later (`d5f11fc`, `e203350`) changes no search, check or scoring logic.
+The method is scored against the targets in [design.md](design.md) ("Success criteria"). The test set was run once and scored once, at commit `ae9fd3a`. **No threshold changed after it** (rulings R57 and R61 in the project ledger). One later code fix changes vetting and the novelty fixes change labels; both are described under [Changes after the blind test](#changes-after-the-blind-test). The scored numbers describe `ae9fd3a`. The hunt code merged later (`d5f11fc`, `e203350`) changes no search, check or scoring logic.
 
 ## Summary
 
@@ -135,7 +135,7 @@ The checks that decided each case are named. Diagnosis was read from the stored 
 |---|---|---|---|---|
 | TOI-7510.01 | 11.53 | 25.7 | not found (see below) | epoch rule |
 | TOI-7510.03 | 48.86 | 23.2 | mono, fail | `secondary`: a dip 1.28-1.50 times the primary elsewhere on the star |
-| TOI-1838.01 | 2.175 | 154.1 | periodic, fail | `odd_even`: depths 9866 and 11641 ppm |
+| TOI-1838.01 | 2.175 | 154.1 | periodic, fail | `odd_even`: depths 9866 and 11641 ppm, caused by a corrupt sector (see below) |
 | TOI-1278.01 | 14.48 | 60.6 | periodic, fail | `size`: k 0.324, b 1.19 (grazing fit) |
 | TOI-186.01 | 35.61 | 49.8 | periodic, fail | `size`: k 0.285, b 1.23 (grazing fit) |
 | TOI-561.02 | 0.447 | 28.5 | periodic, fail | `secondary`: phase-0.5 dip 0.96 of the primary, implied albedo 18.9 > 1 |
@@ -143,9 +143,9 @@ The checks that decided each case are named. Diagnosis was read from the stored 
 | TOI-4544.01 | 8.20 | 15.7 | not found | only 5 duo candidates, all fail (`gap_edge` on all; `secondary` on two) |
 | TOI-783.01 | 8.11 | 25.5 | not found | only one duo candidate, fail on `shape` (local step) |
 
-- **TOI-7510.01 (scorer strictness).** The star has a passing periodic candidate (`118798035-periodic-4158.317`, P 11.562 d, SNR 28.2, four events, every check pass) against the catalog's 11.532 d. The period test passes (0.27% apart, limit 1%). The epoch test fails: the candidate's first two transit times are 0.215 and 0.185 d from the catalog ephemeris, and the limit is T14/2 = 0.100 d. The catalog epoch lies about 27 periods before the data, so a 0.03 d period difference moves the prediction by about 0.8 d over that span; the candidate may well be this planet. The scored number stays. Counting it would give 39/47 = 0.830, still under 0.90.
+- **TOI-7510.01 (scorer strictness).** The star has a passing periodic candidate (`118798035-periodic-4158.317`, P 11.562 d, SNR 28.2, four events, every check pass) against the catalog's 11.532 d. The period test passes (0.27% apart, limit 1%). The epoch test fails: the candidate's first two transit times are 0.215 and 0.185 d from the catalog ephemeris, and the limit is T14/2 = 0.100 d. The catalog epoch lies about 27 periods before the data, so a catalog period error of only 0.008 d (0.07%) would shift the prediction by the measured 0.2 d; the candidate may well be this planet. The scored number stays. Counting it would give 39/47 = 0.830, still under 0.90.
 - **TOI-7510.03.** The "elsewhere" dip is TOI-7510.02's transit, which the pipeline recovered as a flagged mono on the same star. TOI-7510.02 is the deeper of the two (5,726 against 4,221 ppm); each planet's transit looks like an unexplained eclipse to the other's candidate. This is the cost R51 named.
-- **TOI-1838.01.** A signal at SNR 154 fails on a 15% depth difference between odd and even transits. For periodic candidates the odd-even error has no allowance for systematic depth scatter (only duos get one), so at high SNR a small difference clears the fail limit (z > 5).
+- **TOI-1838.01.** As run, the signal at SNR 154 failed `odd_even` on depths of 9,866 and 11,641 ppm. The cause, found after the blind test, was the data, not the check: sector 50 of this star has negative SPOC flux (median good PDCSAP about -240,000 e-/s), which the pipeline normalised into a sign-flipped light curve. The search dropped those cadences, but vetting used them. With that sector skipped, `odd_even` measures 11,156 and 10,972 ppm and the verdict is flag (see [Changes after the blind test](#changes-after-the-blind-test)).
 - **TOI-1278.01, TOI-186.01.** The transit-shape fit prefers a grazing orbit with a large planet (k + b above 1.5 fails). Both are catalog planets with well-measured transits (depths 9,619 and 1,398 ppm).
 - **TOI-561.02, TOI-174.01.** Both fail on a dip at phase 0.5 read as a secondary eclipse. TOI-561.02 is an ultra-short-period planet with a 294 ppm transit. Whether z = 0 caused either failure was not tested.
 - **TOI-4544.01, TOI-783.01.** The search emitted only long-period duos for these stars and the vetting failed them. The 8-day periodic signal was not emitted.
@@ -157,7 +157,7 @@ In the calibration set the two misses at SNR >= 15 were TOI-7394.01 (found, fail
 - **TOI-4112.01**: periodic candidate at P 10.716 d, SNR 16.9, 14 events. Verdict pass.
 - **TOI-4006.01**: periodic candidate at P 3.049 d, SNR 28.6, 23 events. Verdict pass.
 
-Both stars lack a TIC radius and density, so `size` and `density` were skipped (and, for TOI-4006.01, the albedo part of `secondary`). The other seven checks passed. The pipeline had nothing against these candidates, which is how a false alarm passes. The four rejected FA TOIs: TOI-1276.01 fail (`size`, `density`, `secondary`), TOI-1791.01 fail (`gap_edge`), TOI-2231.01 and TOI-4583.01 flag only (`size`). Two of the four rejections rest on a size flag alone.
+Both stars lack a TIC radius and density, so `size` and `density` were skipped (and, for TOI-4006.01, the albedo part of `secondary`). The other seven checks passed. The pipeline had nothing against these candidates, which is how a false alarm passes. The four rejected FA TOIs: TOI-1276.01 fail (`size`, `density`, `secondary`), TOI-1791.01 fail (`gap_edge`); for TOI-2231.01 and TOI-4583.01 the periodic candidate is only flagged (`size`), while their duo candidates fail (22 and 2 duos). Two of the four rejections rest on a size flag on the periodic candidate.
 
 Not counted in the rate: 3 FP TOIs also passed (TOI-133.01, TOI-5962.01, TOI-792.01).
 
@@ -171,7 +171,7 @@ Not counted in the rate: 3 FP TOIs also passed (TOI-133.01, TOI-5962.01, TOI-792
 ## Limits
 
 **What the failures show.**
-- Vetting, more than search, cost the recovery target: 6 of the 9 misses were found and then failed, 3 by `secondary`, 2 by `size`, 1 by `odd_even`. Each check fails a signal on one measurement with no allowance for systematics.
+- Vetting, more than search, cost the recovery target: 6 of the 9 misses were found and then failed, 3 by `secondary`, 2 by `size`, 1 by `odd_even` (that one caused by a corrupt sector, not by the check). Each check fails a signal on one measurement.
 - The `size` check fit a grazing orbit (b above 1.2) to two real planets and failed both.
 - A pass is weaker when stellar parameters are missing: both passing FA TOIs had `size` and `density` skipped.
 - Flags are not rejection. All 12 inverted-copy false alarms would reach the hunt's review list.
@@ -193,6 +193,8 @@ The recovery goal of 0.90 lies inside the test interval, and 0.05 lies inside th
 
 **TOI-700.** The smoke test found one of four known planets; it is a pipeline check, not a statistic.
 
+**Period grid.** The periodic search's grid starts at about 0.60 d, while design.md says periods from 0.5 d. A planet with a shorter period can be found only at a multiple of it, as TOI-561.02 (P 0.447 d) was found at 0.894 d.
+
 ## What this means for a hunt
 
 Measured false-alarm rates, scaled to 1,000 stars (per star, candidates that are pass or flag; rate x 1,000):
@@ -205,10 +207,12 @@ Measured false-alarm rates, scaled to 1,000 stars (per star, candidates that are
 
 The design limit of 0.05 is 50 per 1,000. The test stars had at most 6 sectors; hunt stars have 10 or more, giving the search more data per star and more chances for a false alarm. That effect was not measured. Each of these false alarms would be a candidate for the owner to vet. All 12 inverted-copy false alarms in the test were flag verdicts.
 
+**Download.** A 1,000-star hunt drawn at random from the 26,732 manifest stars with 10 or more sectors downloads about 39 GB (mean 20 sectors per star at 1.96 MB per file); design.md's 26 GB assumed about 13 sectors per star.
+
 design.md puts the blind test before the hunt ("First prove the method on a blind test"). The test missed 3 of 5 targets. **The hunt has not been run, and waits for the owner's decision (R58).** This report makes no recommendation on it.
 
 **Directions the failures point to, if the method is revised:**
-- Give `odd_even`, `size` and `secondary` a floor for systematic scatter or a flag-only mode at high SNR.
+- Give `size` and `secondary` a flag-only mode where a strong signal's fit or dip is ambiguous: grazing fits, and an equal-depth dip at phase 0.5, which can mean the true period is half the candidate's.
 - Stop the `size` fit from running to grazing orbits on strong transits.
 - Handle a sibling's transit as a known dip in `secondary`.
 - Match epochs for periodic candidates on the best-fit period, not only the first two transit times (scorer, TOI-7510.01).
@@ -216,9 +220,17 @@ design.md puts the blind test before the hunt ("First prove the method on a blin
 
 Judging any revision needs a **fresh held-out test set**. This set was run and scored once and is spent: any change made now would have been seen against it. Thresholds in `config.TH` are unchanged since `ae9fd3a`.
 
+## Changes after the blind test
+
+The final code review, after the blind test, found these defects. No threshold changed.
+
+- **Corrupt sectors (changes vetting; ruling R61).** A sector whose median good PDCSAP flux is zero or negative is now skipped, with the reason kept in the star's metadata, and cadences with a non-positive flux error no longer count as good. Before, such a sector was divided by its negative median and kept, so every transit became a bump; the search dropped those cadences, but vetting used them. Of the 385 stars prepared for calibration and test, one sector was affected: sector 50 of TIC 162689341 (TOI-1838.01). With it skipped, TOI-1838.01 goes from fail to flag, so recovery at expected SNR >= 15 would be 39/47 = 0.830, still below the 0.90 goal. The defect was found by examining this test-set failure, so the change is test-informed: the fixed code has no clean blind test, and measuring it needs a fresh held-out set. The scored numbers in this report describe `ae9fd3a`.
+- **Novelty labels (labels only).** Known objects were labelled NEW or NEW-BUT-TCE-EXISTS in four ways: a candidate found at two or three times a catalog period was compared only with every second or third catalog transit counted from the catalog epoch, so it was missed when its transits fell on the other cycles; catalog ephemerides that had drifted within their own timing errors no longer matched; periodic candidates were never matched event by event; and the duration check rejected matches whose timing was right. Novelty now matches on the catalog's own cycle grid, widens the timing tolerance by three times the catalog's timing uncertainty (capped at 0.1 P), matches periodic candidates event by event, and waives the duration check for a candidate at the catalog period whose every event lies within that tolerance (ruling R62). Relabelling the stored runs with the fixed code moves 10 of the 34 non-fail NEW or NEW-BUT-TCE-EXISTS candidates to a known label (6 in calibration, 4 in the test set, among them the confirmed planet TOI-5803.01, found at three times its period), with no other label change. Novelty is not scored, so no number in this report changes.
+
 ## Sources
 
 - Blind test: `data/runs/test-20261224/` (`report.md`, `run.json`, `timing.csv`, `checks.jsonl`, `candidates.jsonl`, `inverted/`); run log start 04:01:25, end 04:48:31.
 - Calibration (verification, same commit and thresholds): `data/runs/calib-verify-20261224/`, `data/runs/inject-verify-20261224/` (`report.md`, `injections.csv`).
 - Tuning: `data/tuning/20261224-094955/` (`chosen.json`, `grid.csv`); the tuning notes, and rulings R47, R48, R49, R51, R57 and R58 in the project ledger.
 - Computed here: runtime statistics from `timing.csv`; exact intervals and the Fisher test from the counts above; the period split and the injection counts by transit number from the report tables and `injections.csv`.
+- Changes after the blind test: novelty labels of the stored runs and the checks of TIC 162689341 recomputed offline with the fixed code (no new search), as recorded in the project ledger.
