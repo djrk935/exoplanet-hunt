@@ -330,6 +330,12 @@ def score(set_name, run_id) -> dict:
                          keep_default_na=False, na_values=[""])  # the category "null" is not a missing value
     labels["disposition"] = labels.disposition.fillna("").astype(str).str.strip().str.upper()
     meta = json.loads((run_dir / "run.json").read_text())
+    if meta.get("set_name") != set_name:
+        raise ValueError(f"run {run_id} is a run of set {meta.get('set_name')!r}, not {set_name!r}")
+    in_run = {int(r["tic"]) for r in _lines(run_dir / "stellar.jsonl")}
+    missing = sorted(set(labels.tic.astype(int)) - in_run)
+    if missing:
+        raise ValueError(f"{len(missing)} label TICs are not in run {run_id}: {missing[:10]}")
     errors = _lines(run_dir / "errors.jsonl")
     failed = {int(e["tic"]) for e in errors}
     found = _verdicts(run_dir)

@@ -258,6 +258,10 @@ def test_invert_and_pick_sectors():
     assert blindtest.pick_sectors([3, 9], 6) == [3, 9]
 
 
+def stars_file(run, tics):
+    (run / "stellar.jsonl").write_text("".join(json.dumps({"tic": t}) + "\n" for t in tics))
+
+
 def test_score_counts(tmp_data, monkeypatch):
     stub = SimpleNamespace(time=1000.0 + np.arange(0, 100, 2 / 1440), good=np.ones(100 * 720, bool))
     monkeypatch.setattr(prepare, "load_star", lambda tic: stub)
@@ -288,7 +292,8 @@ def test_score_counts(tmp_data, monkeypatch):
     write_checks(run, {c.id: mk(verdict[c.id]) for c in (c_a, c_f, c_g, c_n1, c_n2)})
     write_candidates(run / "inverted", [c_inv])
     write_checks(run / "inverted", {c_inv.id: mk("pass")})
-    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "invert": True}))
+    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "invert": True, "set_name": "calib"}))
+    stars_file(run, [1, 2, 3, 4])
     pd.DataFrame({"tic": [1, 2, 3, 4], "prepare_s": 1.0, "search_s": 2.0, "checks_s": 3.0, "novelty_s": 0.1,
                   "invert_s": 4.0, "total_s": [10.0, 11.0, 12.0, 13.0]}).to_csv(run / "timing.csv", index=False)
 
@@ -319,7 +324,8 @@ def test_score_errors_and_no_inversion(tmp_data, monkeypatch):
     run = tmp_data / "runs" / "r1"
     write_candidates(run, [])
     write_checks(run, {})
-    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "invert": False}))
+    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "invert": False, "set_name": "calib"}))
+    stars_file(run, [1, 4])
     (run / "errors.jsonl").write_text(json.dumps({"tic": 1, "stage": "search", "error": "ValueError: x"}) + "\n"
                                       + json.dumps({"tic": 4, "stage": "prepare", "error": "ValueError: y"}) + "\n")
     pd.DataFrame(columns=["tic", "prepare_s", "search_s", "checks_s", "novelty_s", "invert_s", "total_s"]
@@ -342,3 +348,18 @@ def test_null_tmag_matching_and_borrowing():
     assert len(blindtest._pick_nulls(list(range(15)), top, host, 12)) == 12
     with pytest.warns(UserWarning, match="null"):
         assert len(blindtest._pick_nulls([0, 1], {0: 10.0, 1: 11.0}, host, 5)) == 2
+
+
+def test_score_refuses_mismatched_run(tmp_data):
+    d = tmp_data / "blindtest" / "labels"
+    d.mkdir(parents=True)
+    pd.DataFrame([dict(tic=t, category="null", disposition=None) for t in range(1, 14)]).to_csv(d / "test.csv", index=False)
+    run = tmp_data / "runs" / "r1"
+    run.mkdir(parents=True)
+    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "set_name": "calib"}))
+    with pytest.raises(ValueError, match="'calib'.*'test'"):
+        blindtest.score("test", "r1")
+    (run / "run.json").write_text(json.dumps({"catalog_day": DAY, "set_name": "test"}))
+    stars_file(run, [1, 2])
+    with pytest.raises(ValueError, match=r"11 label TICs.*\[3, 4, 5, 6, 7, 8, 9, 10, 11, 12\]"):
+        blindtest.score("test", "r1")
