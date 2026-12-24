@@ -63,18 +63,38 @@ def test_catalog_timing_errors_widen_tol_on_the_step_p_grid():
     assert label(cand("mono", [ev(2000.12)]), known(PL | ERR), EMPTY_T)[0] == "KNOWN-CANDIDATE"
     assert label(per, known(PL), EMPTY_T)[0] == "NEW"  # a missing sigma widens nothing
     assert label(per, known(PL | dict(period_err_d=0.001)), EMPTY_T)[0] == "KNOWN-CANDIDATE"
-    half = cand("periodic", [ev(2000.12 + 5 * j) for j in range(3)], period=5.0)  # the P/2 grid is not widened
-    assert label(half, known(PL | ERR), EMPTY_T)[0] == "NEW"
+    half = cand("periodic", [ev(2000.12 + 5 * j) for j in range(3)], period=5.0)  # the P/2 grid widens too
+    lab, rows = label(half, known(PL | ERR), EMPTY_T)
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["m"] == [0.5] * 3
+    assert label(half, known(PL), EMPTY_T)[0] == "NEW"
 
 
 def test_ephemeris_too_uncertain_is_shown_not_matched():
-    # sigma_P = 0.01 d: at cycle 50, 3 sigma_t = 1.5 d passes the 0.1 P = 1 d cap, so tol widens by 1 d only
+    # sigma_P = 0.01 d: at cycle 50, 3 sigma_t = 1.5 d passes 0.02 P = 0.2 d, so no event off the plain tol is matched
     k = known(PL | dict(period_err_d=0.01, epoch_err_d=0.002))
-    lab, rows = label(cand("mono", [ev(2001.3)]), k, EMPTY_T)  # inside tol + 3 sigma_t, outside the capped tol
-    assert lab == "NEW" and rows[0]["events"] == [] and rows[0]["too_uncertain"] is True
-    lab, rows = label(cand("mono", [ev(2000.9)]), k, EMPTY_T)  # inside the capped tol: a match
-    assert lab == "KNOWN-CANDIDATE" and rows[0]["too_uncertain"] is False
+    for t in (2000.9, 2001.3):  # inside the capped tol (unresolved), and outside it but inside tol + 3 sigma_t
+        lab, rows = label(cand("mono", [ev(t)]), k, EMPTY_T)
+        assert lab == "NEW" and rows[0]["events"] == [] and rows[0]["too_uncertain"] is True, t
+    assert label(cand("mono", [ev(2000.9)]), k, EMPTY_T)[1][0]["unresolved"] == [0]
+    lab, rows = label(cand("mono", [ev(2000.02)]), k, EMPTY_T)  # inside the plain tol: still a match
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["unresolved"] == []
     assert label(cand("mono", [ev(2003.0)]), k, EMPTY_T)[1][0]["too_uncertain"] is False  # beyond 3 sigma_t too
+
+
+def test_a_loose_ephemeris_rarely_makes_a_random_mono_known():
+    # review finding: with the 0.1 P cap counted as a match, 23% of random events on a loose 10-d TOI were known
+    import random
+    rng = random.Random(1)
+    k = known(PL | dict(period_err_d=0.01, epoch_err_d=0.002))
+    n = sum(label(cand("mono", [ev(2000.0 + rng.uniform(0, 10))]), k, EMPTY_T)[0] != "NEW" for _ in range(2000))
+    assert n / 2000 < 0.08
+
+
+def test_a_resolved_fit_at_another_multiplier_beats_an_unresolved_one():
+    # sigma_P = 0.003 d at cycle 50: 3 sigma_t = 0.45 d, unresolved at m = 1; an event on the P/2 point is exact
+    k = known(PL | dict(period_err_d=0.003, epoch_err_d=0.002))
+    lab, rows = label(cand("mono", [ev(2005.0)]), k, EMPTY_T)
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["m"] == [0.5]
 
 
 def test_duration_gate_waived_only_at_m1_when_every_event_aligns():

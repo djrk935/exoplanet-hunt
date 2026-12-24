@@ -26,16 +26,18 @@ def write_catalogs(root, toi, ctoi=(), arc=()):
                    "Epoch (BJD)": OFF + 1000 + i, "Duration (hours)": 3.0, "Depth (ppm)": 1000.0,
                    "TFOPWG Disposition": disp} for i, (t, disp) in enumerate(toi)],
                  columns=["TIC ID", "Planet Name", "TOI", "Period (days)", "Epoch (BJD)", "Duration (hours)",
-                          "Depth (ppm)", "TFOPWG Disposition"]).to_csv(d / "toi.csv", index=False)
+                          "Depth (ppm)", "TFOPWG Disposition", "Period (days) err", "Epoch (BJD) err"]
+                 ).to_csv(d / "toi.csv", index=False)
     pd.DataFrame([{"TIC ID": t, "CTOI": 5 + i, "TFOPWG Disposition": None, "User Disposition": None,
                    "Period (days)": 2.0, "Transit Epoch (BJD)": OFF + 1000, "Duration (hrs)": 2.0, "Depth ppm": 500.0}
                   for i, t in enumerate(ctoi)],
                  columns=["TIC ID", "CTOI", "TFOPWG Disposition", "User Disposition", "Period (days)",
-                          "Transit Epoch (BJD)", "Duration (hrs)", "Depth ppm"]).to_csv(d / "ctoi.csv", index=False)
+                          "Transit Epoch (BJD)", "Duration (hrs)", "Depth ppm", "Period (days) Error",
+                          "Transit Epoch (BJD) err"]).to_csv(d / "ctoi.csv", index=False)
     pd.DataFrame([{"tic_id": f"TIC {t}", "pl_name": f"P {t}", "pl_orbper": 5.0, "pl_tranmid": OFF + 1000,
                    "pl_trandur": 2.0, "pl_trandep": 0.1} for t in arc],
-                 columns=["tic_id", "pl_name", "pl_orbper", "pl_tranmid", "pl_trandur", "pl_trandep"]
-                 ).to_csv(d / "pscomppars.csv", index=False)
+                 columns=["tic_id", "pl_name", "pl_orbper", "pl_tranmid", "pl_trandur", "pl_trandep", "pl_orbpererr1",
+                          "pl_tranmiderr1"]).to_csv(d / "pscomppars.csv", index=False)
 
 
 def write_manifest(root, sectors_by_tic):

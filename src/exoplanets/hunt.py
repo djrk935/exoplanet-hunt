@@ -104,8 +104,18 @@ def _permanent(e) -> bool:
     return isinstance(e, HTTPError) and 400 <= e.code < 500 and e.code not in (408, 429)
 
 
+def _retry_by_default(shard: Path) -> bool:
+    """True when a bare `hunt run` should come back for the star: _failed, but not for a permanent download error
+    (the only download error a shard records), which would keep its run unfinished for good; --run-id retries it."""
+    if not shard.is_dir():
+        return True
+    error = json.loads((shard / "meta.json").read_text())["error"]
+    return error is not None and error.get("stage") != "download"
+
+
 def _unfinished() -> str | None:
-    """The id of the newest hunt run that still has a star to do (never run, or errored), else None."""
+    """The id of the newest hunt run that still has a star to do (never run, or errored other than by a permanent
+    download error), else None."""
     found = []
     for f in (config.DATA_DIR / "runs").glob("*/run.json"):
         meta = json.loads(f.read_text())
@@ -113,7 +123,7 @@ def _unfinished() -> str | None:
             found.append((meta["created_utc"], f.parent.name))
     for _, name in sorted(found, reverse=True):
         d = config.DATA_DIR / "runs" / name
-        if any(_failed(d / "stars" / str(t)) for t in _targets(d).tic):
+        if any(_retry_by_default(d / "stars" / str(t)) for t in _targets(d).tic):
             return name
     return None
 

@@ -63,7 +63,8 @@ def test_archive_snapshot_without_timing_errors_loads(tmp_path):
     shutil.copy(FIX / "ctoi_small.csv", d / "ctoi.csv")
     pd.read_csv(FIX / "pscomppars_small.csv").drop(columns=["pl_orbpererr1", "pl_tranmiderr1"]).to_csv(
         d / "pscomppars.csv", index=False)
-    arc = catalogs.load_known(DAY, root=tmp_path).query("source == 'archive'")
+    with pytest.warns(UserWarning, match="archive catalog has no column 'pl_(orbpererr1|tranmiderr1)'"):
+        arc = catalogs.load_known(DAY, root=tmp_path).query("source == 'archive'")
     assert len(arc) == 3 and arc[["period_err_d", "epoch_err_d"]].isna().all().all()
 
 

@@ -133,6 +133,19 @@ data/
 - Periodic: period within 1%, or a 2:1 or 1:2 match, plus an epoch match.
 - Single: |Δt0| < 0.5·T14.
 
+## Novelty matching rules
+
+The codes in `novelty.py` refer to these rules.
+
+- **R13, precedence:** when known rows cover every event, the label is the strongest of them: KNOWN-PLANET, then KNOWN-EB/FP, then KNOWN-CANDIDATE. NEW-BUT-TCE-EXISTS means known rows and TCEs together cover every event. Anything else is NEW.
+- **C1, harmonics:** a candidate at m = 2 or 3 times a catalog period has a subset of that row's transits, starting on any cycle. It is tested on the row's own period grid. At m = 1/2 or 1/3 it is tested on the m·P grid.
+- **R38a, singles:** each event of a single or duo transit matches a row on its own.
+- **R62, periodic:** a periodic candidate matches a row when every event fits at one multiplier. Otherwise each event is tried at m = 1, so one periodic signal made of two known planets' transits is still known.
+- **R62a, timing errors:** the match window widens by 3σ of the catalog's predicted transit time at that cycle, capped at 0.1 of the grid step. An event needs that widening only when the 3σ is at most 0.02 P to count as matched. If the catalog is looser than that, the event is *unresolved*: it is never counted as known, and the review page says "may be X". A cap-sized window would catch about 23% of random single events on a loosely timed 10-day TOI.
+- **R62b, duration gate:** a candidate's duration must be within 0.5–2× the row's, except at m = 1 for a periodic candidate whose every event fits.
+- **R62c, overlaps:** a single or duo event whose box only overlaps a known row's predicted transit is shown as a warning. It never makes the candidate known.
+- A missing timing-error column prints a warning, because it turns the widening off for that whole catalog.
+
 ## Hunt
 
 1. Pick stars from the manifest with at least 10 sectors and Tmag ≤ 13.

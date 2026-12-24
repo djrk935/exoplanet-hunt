@@ -257,6 +257,11 @@ def warnings(item):
         w.append("Missing stellar values: " + ", ".join(gone))
     w += [f"Check {r.name}: {r.note}" for r in item.results if r.note.startswith("error:")]
     for m in item.matches:
+        if m.get("unresolved"):
+            ev = m["unresolved"]
+            w.append(f"May be {m.get('name') or m.get('source_file') or 'a catalog row'} ({m.get('label')}): its "
+                     f"ephemeris is too uncertain to tell, event{'s' if len(ev) > 1 else ''} "
+                     + ", ".join(str(i + 1) for i in ev))
         if m.get("overlaps"):
             ev = m["overlaps"]
             w.append(f"Overlaps the predicted transit of {m.get('name')} ({m.get('label')}), "
@@ -299,6 +304,8 @@ def _harmonics(m):
 
 def _row_note(m):
     notes = ["ephemeris too uncertain"] if m.get("too_uncertain") else []
+    if m.get("unresolved"):
+        notes.append("unresolved at event " + ", ".join(str(i + 1) for i in m["unresolved"]))
     if m.get("overlaps"):
         notes.append("overlaps its predicted transit at event " + ", ".join(str(i + 1) for i in m["overlaps"]))
     return "; ".join(notes)

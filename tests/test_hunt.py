@@ -237,6 +237,17 @@ def test_permanent_download_error_is_a_star_error_and_the_run_completes(tmp_data
     assert list(pd.read_csv(run_dir / "timing.csv").tic) == [111]
 
 
+def test_a_permanent_download_error_does_not_keep_a_run_unfinished(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch, stars={111: planet_flux, 222: STARS[222]})
+    monkeypatch.setattr(fetch, "download", only_tic_fails(222, http_error(404)))
+    old = hunt.run("d1", batch=2)
+    assert hunt.run() != old  # a bare run starts afresh instead of resuming d1 for good
+    calls = []
+    monkeypatch.setattr(fetch, "download", lambda urls, *a, **k: calls.append(urls))
+    hunt.run("d1")  # naming the run still retries the star
+    assert calls and all("tess222-" in u for us in calls for u in us)
+
+
 def test_transient_download_error_stops_the_run_and_a_rerun_finishes_it(tmp_data, monkeypatch):
     setup_hunt(tmp_data, monkeypatch)
     clean = outputs(hunt.run("clean", batch=1))

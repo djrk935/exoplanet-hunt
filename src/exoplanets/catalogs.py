@@ -2,6 +2,7 @@
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import warnings
 from urllib.parse import urljoin
 
 import numpy as np
@@ -40,8 +41,13 @@ def _period(s: pd.Series) -> pd.Series:
 def _frame(df, source, name, period, epoch, dur, depth, disp, period_err, epoch_err, depth_scale=1.0) -> pd.DataFrame:
     n = len(df)
     num = lambda c: pd.to_numeric(df[c], errors="coerce") if c else pd.Series(np.nan, index=df.index)
-    # timing errors are optional: archive snapshots fetched before the query asked for them lack the columns
-    err = lambda c: num(c if c in df.columns else None)
+    # timing errors are optional (archive snapshots fetched before the query asked for them lack the columns), but a
+    # missing one turns off the timing-error widening for the whole source, so it is said aloud
+    def err(c):
+        if c not in df.columns:
+            warnings.warn(f"{source} catalog has no column {c!r}: its timing errors count as 0", stacklevel=3)
+            return num(None)
+        return num(c)
     return pd.DataFrame({
         "tic": df["TIC ID" if source != "archive" else "tic_id"].map(parse_tic).astype(np.int64),
         "source": [source] * n,

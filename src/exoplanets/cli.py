@@ -137,10 +137,16 @@ def main(argv: list[str] | None = None) -> int:
         run_dir = _run_dir(a.run)
         if not a.dossiers_only:
             print(review_build.build_review(run_dir))
-        f = run_dir / "decisions.json"
+        f, failed = run_dir / "decisions.json", 0
         for cid, d in (json.loads(f.read_text()) if f.exists() else {}).items():
             if d.get("verdict") == "keep":
-                print(dossier.write_dossier(run_dir, cid))
+                try:
+                    print(dossier.write_dossier(run_dir, cid))
+                except Exception as e:  # one dossier's failure must not stop the others
+                    failed += 1
+                    print(f"{cid}: dossier not written, {type(e).__name__}: {e}", file=sys.stderr)
+        if failed:
+            sys.exit(f"{failed} dossier(s) not written")
     elif a.cmd == "serve":
         server.serve(_run_dir(a.run), a.port)
     elif a.cmd == "hunt" and a.hunt == "select":

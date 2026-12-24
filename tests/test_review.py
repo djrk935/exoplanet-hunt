@@ -234,12 +234,14 @@ def test_novelty_lists_every_row_with_offsets_and_warns_on_overlaps(tmp_run):
     rows = [ROW | dict(name="TOI-9.01", disposition="KP", label="KNOWN-PLANET", offset_h=-1.25, offset_sigma=-40.0,
                        overlaps=[0]),
             ROW | dict(name="TOI-10.01", disposition="PC", label="KNOWN-CANDIDATE", offset_h=30.0, offset_sigma=2.0,
-                       too_uncertain=True),
+                       too_uncertain=True, unresolved=[0]),
             ROW | dict(name="TOI-11.01", disposition="PC", label="KNOWN-CANDIDATE", offset_h=0.1, m=[1, 0.5],
                        events=[0])]
     relabel(tmp_run, rows)
     index = build_review(tmp_run).read_text(encoding="utf-8")
     assert "NEW; overlaps the predicted transit of TOI-9.01" in index
+    assert "May be TOI-10.01 (KNOWN-CANDIDATE): its ephemeris is too uncertain to tell, event 1" in (
+        tmp_run / "review" / f"{TIC}-mono.html").read_text(encoding="utf-8")
     page = (tmp_run / "review" / f"{TIC}-mono.html").read_text(encoding="utf-8")
     report = write_dossier(tmp_run, f"{TIC}-mono").read_text(encoding="utf-8")
     for text in (page, report):
