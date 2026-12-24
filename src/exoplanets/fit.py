@@ -24,6 +24,7 @@ T0_HALF, T14_LO, T14_HI, T14_HI_P = 0.5, 0.25, 4.0, 0.45
 BETA_STARTS, DEPTH_START_MIN, START_INSET = (0.1, 0.5, 0.9), 1e-5, 1e-9
 # box grid: centre within +-0.6 D in 1-min steps, duration 0.3-2.5 D in 3% steps
 BOX_HALF, BOX_STEP_D, BOX_DUR_LO, BOX_DUR_HI, BOX_RATIO = 0.6, 1 / 1440, 0.3, 2.5, 1.03
+MID_HALF_T14, MID_MIN, MID_IN_MIN = 3.0, 10, 3  # mid-time fit: data within 3 T14, at least 10 cadences, 3 in transit
 N_PARAMS = dict(transit=5, box=4, step=3, flat=1)
 
 
@@ -161,6 +162,48 @@ def fit_transit(t, f, err, t0, duration, rho_star=None, period=None, bin_width=N
     if not np.all(np.isfinite(list(vals.values()))):
         return {**out, "note": "fit not finite"}
     return {**{key: float(v) for key, v in vals.items()}, "ok": True, "note": ""}
+
+
+def transit_model(t, k, b, t0, T14, period=None):
+    """The unit light curve fit_transit fits (its model without c0), for a circular orbit of the given period
+    (P_NOM when None)."""
+    P = P_NOM if period is None else float(period)
+    a, inc = _orbit(k, b, T14, P)
+    return light_curve(np.asarray(t, dtype=np.float64), t0, P, k, a, inc, 0.0, 90.0, U_LD, "quadratic")
+
+
+def fit_mid_time(t, f, err, t0, k, b, T14, period=None):
+    """Mid-time of one transit with its shape held fixed: c0 * transit_model fitted by least squares to the cadences
+    within 3 T14 of t0, tc within T14/2 of t0. Returns tc, tc_err (the covariance scaled by chi2 per degree of
+    freedom when above 1), at_bound, ok and note; ok is False, with a note, on too few cadences or a failed fit."""
+    out = dict(tc=np.nan, tc_err=np.nan, at_bound=False, ok=False, note="")
+    t, f, err = (np.asarray(x, dtype=np.float64) for x in (t, f, err))
+    keep = np.isfinite(t) & np.isfinite(f) & np.isfinite(err) & (err > 0) & (np.abs(t - t0) < MID_HALF_T14 * T14)
+    t, f, err = t[keep], f[keep], err[keep]
+    n_in = int(np.sum(np.abs(t - t0) < T14 / 2))
+    if t.size < MID_MIN:
+        return {**out, "note": f"too few cadences ({t.size} < {MID_MIN})"}
+    if n_in < MID_IN_MIN:
+        return {**out, "note": f"too few in-transit cadences ({n_in} < {MID_IN_MIN})"}
+    dt = t - t0  # fitted as an offset from t0, which keeps the parameters well scaled
+
+    def resid(x):
+        return (f - x[0] * transit_model(dt, k, b, x[1], T14, period)) / err
+
+    out_of = np.abs(dt) >= T14
+    c0 = np.median(f[out_of]) if out_of.any() else np.median(f)
+    lb, ub = np.array([C0_LO, -T14 / 2]), np.array([C0_HI, T14 / 2])
+    try:
+        res = least_squares(resid, np.clip([c0, 0.0], lb + START_INSET, ub - START_INSET), bounds=(lb, ub),
+                            method="trf", x_scale="jac")
+        C = np.linalg.pinv(res.jac.T @ res.jac)
+        tc_err = float(np.sqrt(C[1, 1] * max(1.0, 2 * res.cost / (t.size - 2))))
+        tc = float(t0 + res.x[1])
+    except Exception as exc:
+        return {**out, "note": f"{type(exc).__name__}: {exc}"}
+    if not (np.isfinite(tc) and np.isfinite(tc_err)):
+        return {**out, "note": "fit not finite"}
+    return dict(tc=tc, tc_err=tc_err, at_bound=bool(res.active_mask[1] != 0), ok=True, note="")
 
 
 def _solve(G, rhs, yy):

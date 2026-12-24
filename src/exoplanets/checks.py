@@ -992,6 +992,13 @@ def run_checks(star, cand, stellar, others=()):
     return out
 
 
+def review_inputs(star, cand):
+    """What the shape check fits, for the review page: the masked re-detrend rd = (t, f, err), the D2 transit
+    times, section 5's data shape = (dt, f, err) and its free transit fit."""
+    ctx = _Context(star, cand, None, ())
+    return dict(rd=ctx.rd, transits=ctx.transits, shape=ctx.shape_data, fit=ctx.free_fit)
+
+
 def verdict(results):
     """fail if any check fails, else flag if any flags, else pass; a skip never changes it."""
     statuses = {r.status for r in results}
