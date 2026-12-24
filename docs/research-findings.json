@@ -883,7 +883,7 @@
  },
  {
   "claim": "`maturin develop` builds in debug mode unless `-r/--release` is passed; `maturin pep517 build-wheel`, which `uv sync` uses, has no --release flag and builds release. Measured on this M1 Pro, debug builds are 4.9-6.4x slower, which makes a debug Rust BLS about 4.8x slower than astropy.",
-  "source": "`.venv/bin/maturin develop --help` (\"-r, --release  Pass --release to cargo\") and `maturin pep517 build-wheel --help`; https://www.maturin.rs/local_development.html ; benchmark /private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs built at opt-level 3 and opt-level 0",
+  "source": "`.venv/bin/maturin develop --help` (\"-r, --release  Pass --release to cargo\") and `maturin pep517 build-wheel --help`; https://www.maturin.rs/local_development.html ; a local benchmark (rbench/main.rs, not committed) built at opt-level 3 and opt-level 0",
   "confidence": "high",
   "impact": "critical",
   "design_implication": "Iterate with `uv run --no-sync maturin develop --uv -r`, or skip maturin develop and let `uv run` rebuild a release build through cache-keys. Plain `uv run maturin develop` first syncs a release build, then overwrites it with a debug one. Export `DEBUG_BUILD = cfg!(debug_assertions)` from `_core` and make the benchmark and blind-test scripts refuse to run when it is True. Skip `-C target-cpu=native`: on this machine `rustc --print cfg` lists the same 28 target features with and without it.",
@@ -945,7 +945,7 @@
  },
  {
   "claim": "Measured on this M1 Pro (6 performance + 2 efficiency cores per sysctl, 16 GB): Rust is about 21x (1 thread) and about 110x (8 threads) faster than numpy for the single-transit box sweep. For BLS it only matches astropy's single-threaded C on one thread and is about 5.1x faster on 8 threads.",
-  "source": "/private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs (std-only Rust, rustc 1.100 -C opt-level=3, std::thread::scope); numpy and astropy timings via `uv run python -I -c` in ~/ExoPlanet; `otool -L .venv/.../astropy/timeseries/periodograms/bls/_impl.abi3.so` (links only libSystem, so no OpenMP)",
+  "source": "a local benchmark, rbench/main.rs, not committed (std-only Rust, rustc 1.100 -C opt-level=3, std::thread::scope); numpy and astropy timings via `uv run python -I -c` in ~/ExoPlanet; `otool -L .venv/.../astropy/timeseries/periodograms/bls/_impl.abi3.so` (links only libSystem, so no OpenMP)",
   "confidence": "high",
   "impact": "useful",
   "design_implication": "Rust pays off most for the single- and duo-transit sweep and for injection-recovery runs (blind test: about 100 stars x hundreds of injections, around 4 s per search in numpy vs about 0.03 s in Rust). For periodic BLS, expect only about 5x from cores. Choosing a sensible period grid (next finding) matters 100x more. Re-benchmark with real rayon and finer tasks; per-period work items should scale better than the round-robin over 30 durations used here.",
@@ -977,7 +977,7 @@
  },
  {
   "claim": "A direct std-only Rust port of astropy's bls.c reproduces BoxLeastSquares.power(objective='likelihood') to within 2.5e-15 relative. Getting there requires copying astropy's preprocessing and binning exactly; a textbook unbinned or exact-delta-chi2 BLS will not agree.",
-  "source": ".venv/lib/python3.12/site-packages/astropy/timeseries/periodograms/bls/bls.c lines 30, 103, 196, 206, 230; core.py power() lines ~319-347; port at /private/tmp/claude-501/s/169748053581/scratchpad/parity/bls.rs run against the cached TIC 150428135 sector-1 light curve",
+  "source": ".venv/lib/python3.12/site-packages/astropy/timeseries/periodograms/bls/bls.c lines 30, 103, 196, 206, 230; core.py power() lines ~319-347; a local port (parity/bls.rs, not committed) run against the cached TIC 150428135 sector-1 light curve",
   "confidence": "high",
   "impact": "critical",
   "design_implication": "Give the Rust BLS a parity mode and test it against astropy method='fast' with rtol=1e-12 on power and exact equality on duration and transit_time. An exact-delta-chi2 or unbinned 'science mode' can be added later, but test it against a brute-force mask reference and not against astropy.",
@@ -1041,7 +1041,7 @@
  },
  {
   "claim": "Do not return the full duration x T0 grid of SNR values. At 2.84 M T0 values x 30 durations = 85 M windows, that is about 681 MB of f64 per star. Return per-T0 maxima plus top-K peaks.",
-  "source": "Grid sizes from the benchmark in /private/tmp/claude-501/s/169748053581/scratchpad/rbench/main.rs; sector length from the probe (18,279 cadences x 2 min = 25.4 d of data per sector)",
+  "source": "Grid sizes from the local benchmark rbench/main.rs (not committed); sector length from the probe (18,279 cadences x 2 min = 25.4 d of data per sector)",
   "confidence": "medium",
   "impact": "useful",
   "design_implication": "Suggested API: `_core.single_box_search(t, r, w, t0_step, durations, min_points=3) -> (snr_max[n_t0], depth[n_t0], dur_idx[n_t0] as int32, n_in[n_t0])`, about 80 MB at 2.84 M T0. Add a `top_k(snr, dur_idx, k, exclusion=1.5*D)` non-maximum suppression step in Rust so Python gets a few hundred events for vetting and duo pairing. `_core.bls(t, y, ivar, periods, durations, oversample=10)` should return the same 7-tuple as astropy's bls_fast (power, depth, depth_err, duration, transit_time, depth_snr, log_likelihood) so parity tests can compare field by field.",

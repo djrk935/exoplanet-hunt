@@ -6,7 +6,7 @@ Built from [research-brief.md](research-brief.md). The verified findings with th
 
 Find long-period planets that show only one or two transits in multi-sector TESS 2-minute light curves. NASA's automated search (SPOC TPS) requires at least two transits and an MES above 7.1, and QLP requires periods up to half the baseline. Signals with one transit, or two transits far apart, are therefore under-searched.
 
-The user is the human vetter. Claude builds the search, the automated checks and the review page.
+The user is the human vetter. The pipeline does the search, the automated checks and the review page.
 
 **First prove the method on a blind test:**
 - Re-find known planets without looking at the answers.
@@ -140,7 +140,7 @@ data/
 3. Keep only events labelled NEW or NEW-BUT-TCE-EXISTS that pass the checks (or are only flagged).
 4. Rank them by SNR and check results, and send them to review.
 
-## Decisions taken as Claude's calls (can be reversed)
+## Decisions made during design (can be reversed)
 
 - SPOC 2-min data only in version 1. The disk has 168 GiB free, and a full hunt could reach 150 GB.
 - A box template in Rust. Limb-darkened fits happen only in Python, during the checks.
