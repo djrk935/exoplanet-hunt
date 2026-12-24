@@ -39,7 +39,7 @@ class Handler(SimpleHTTPRequestHandler):
             return
         if self._path() == "/decisions.json":
             f = self.server.run_dir / "decisions.json"
-            body = (f.read_text() if f.exists() else "{}").encode()
+            body = (f.read_text(encoding="utf-8") if f.exists() else "{}").encode()
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.send_header("Content-Length", str(len(body)))
@@ -89,10 +89,15 @@ class Handler(SimpleHTTPRequestHandler):
         saved = datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
         out = self.server.run_dir / "decisions.json"
         with self.server.lock:
-            decisions = json.loads(out.read_text()) if out.exists() else {}
+            try:
+                decisions = json.loads(out.read_text(encoding="utf-8")) if out.exists() else {}
+                if not isinstance(decisions, dict):
+                    raise ValueError
+            except ValueError:  # leave the file as it is for the user to repair
+                return self._json(500, {"error": "decisions.json is not a JSON object; nothing was saved"})
             decisions[cid] = dict(verdict=verdict, note=note, saved_utc=saved)
             part = out.with_name(out.name + ".part")
-            part.write_text(json.dumps(decisions, indent=2, sort_keys=True, allow_nan=False))
+            part.write_text(json.dumps(decisions, indent=2, sort_keys=True, allow_nan=False), encoding="utf-8")
             os.replace(part, out)
         self._json(200, dict(ok=True, id=cid, verdict=verdict, saved_utc=saved))
 
