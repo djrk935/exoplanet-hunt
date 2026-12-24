@@ -11,9 +11,10 @@ from .timeconv import bjd_to_btjd, has_period
 MULTIPLIERS = (1, 1 / 2, 1 / 3, 2, 3)
 RANK = {"KNOWN-PLANET": 3, "KNOWN-EB/FP": 2, "KNOWN-CANDIDATE": 1}
 ONE_HOUR = 1 / 24
-# tol widens by 3 sigma_t(n) of the catalog ephemeris, at most 0.1 of the grid step (R62a); an event that needs a
-# widening above 0.02 P to match is unresolved: shown, never counted as known, since a window that wide catches a
-# random event often (23% for a loose 10-d TOI at the 0.1 P cap, against 5% unwidened)
+# tol widens by 3 sigma_t(n) of the catalog ephemeris, at most 0.1 of the grid step (R62a). A mono or duo event that
+# needs a widening above 0.02 P to match is unresolved: shown, never counted as known, since a window that wide
+# catches a random event often (23% for a loose 10-d TOI at the 0.1 P cap, against 5% unwidened). A periodic
+# candidate whose period already matches the row's within 1% counts widened fits up to the cap.
 TIMING_SIGMAS, TIMING_CAP, TIMING_RESOLVED = 3.0, 0.1, 0.02
 
 
@@ -56,10 +57,11 @@ def _widening(row, t, e, p, step):
 
 def _match(row, times, d_cand, fallback_d, period=None, multipliers=MULTIPLIERS):
     """(m, indices of times matched, indices of times unresolved) for one catalog row, or None. m is None for a
-    period-less row. A candidate at m >= 1 times the row's period has a subset of its transits, so it is tested on the
-    step-P grid (C1), at m < 1 on the step-mP grid; either way tol widens by the row's timing error (R62a), and an
-    event inside the widened tol whose 3 sigma_t passes 0.02 P is not matched, and on the step-P grid it is unresolved. The duration gate holds
-    except at m = 1 for a periodic candidate whose every event matches (R62b)."""
+    period-less row. A candidate at m >= 1 times the row's period has a subset of its transits, so it is tested on
+    the step-P grid (C1), at m < 1 on the step-mP grid; either way tol widens by the row's timing error (R62a). With
+    no period given (a mono or duo event), an event inside the widened tol whose 3 sigma_t passes 0.02 P is not
+    matched, and on the step-P grid it is unresolved. The duration gate holds except at m = 1 for a periodic
+    candidate whose every event matches (R62b)."""
     p, e = row.get("period_d"), row.get("epoch_bjd")
     if not _finite(e):
         return None
@@ -81,7 +83,7 @@ def _match(row, times, d_cand, fallback_d, period=None, multipliers=MULTIPLIERS)
             if _epoch_ok(t, e, step, tol):
                 on.append(i)
             elif _epoch_ok(t, e, step, tol + w):
-                if resolved:
+                if resolved or period is not None:
                     on.append(i)
                 elif m >= 1:  # off its own grid, a fit this loose is no evidence at all
                     unsure.append(i)

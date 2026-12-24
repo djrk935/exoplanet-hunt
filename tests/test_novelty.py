@@ -90,6 +90,19 @@ def test_a_loose_ephemeris_rarely_makes_a_random_mono_known():
     assert n / 2000 < 0.08
 
 
+def test_a_drifted_known_planet_found_as_periodic_stays_known():
+    # review finding: sigma_P = 5e-4, true P 1.6 sigma long, cycles 140-142: 3 sigma_t = 0.21 d passes 0.02 P, but a
+    # period matched within 1% makes a chance phase match unlikely, so the widened fit counts
+    k = known(PL | dict(period_err_d=5e-4, epoch_err_d=0.002))
+    for cycles in ((140, 141, 142), (5, 6, 140)):
+        times = [1500.0 + n * 10.0008 for n in cycles]
+        c = cand("periodic", [ev(t) for t in times], period=10.0008)
+        lab, rows = label(c, k, EMPTY_T)
+        assert lab == "KNOWN-CANDIDATE" and rows[0]["unresolved"] == [], cycles
+    lab, rows = label(cand("mono", [ev(1500.0 + 140 * 10.0008)]), k, EMPTY_T)  # the same event alone: unresolved
+    assert lab == "NEW" and rows[0]["unresolved"] == [0]
+
+
 def test_a_resolved_fit_at_another_multiplier_beats_an_unresolved_one():
     # sigma_P = 0.003 d at cycle 50: 3 sigma_t = 0.45 d, unresolved at m = 1; an event on the P/2 point is exact
     k = known(PL | dict(period_err_d=0.003, epoch_err_d=0.002))
