@@ -304,9 +304,10 @@ def test_weak_duo(weak_duo_star):
     assert d.kind == "duo" and d.events == ev
 
 
-def test_duo_thresholds(weak_duo_star):
+def test_duo_thresholds(weak_duo_star, monkeypatch):
     # made-up pairs 102.6 d apart at times with no dip; dT predicts no other time on data, so only duo_each and
     # duo_combined decide
+    monkeypatch.setitem(config.TH, "duo_combined", 12.0)  # binds above duo_each; the tuned 9.8 never does
     def kinds(snr_a, snr_b):
         pair = [replace(_ev(START[1] + 3.0, 1), snr_d=snr_a), replace(_ev(START[4] + 20.0, 4), snr_d=snr_b)]
         return [c.kind for c in link_events(weak_duo_star, pair)]

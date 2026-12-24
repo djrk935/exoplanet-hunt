@@ -19,13 +19,12 @@ T_FIRST = START + 2.3  # transits at +2.3 + 3k d: each at least 0.8 d from an ed
 TRANSITS = T_FIRST + P * np.arange(8)
 T_MONO = START + 6.3
 CHK_KEYS = {
-    "chk_edge_t14", "chk_edge_coverage", "chk_edge_share", "chk_dump_t14", "chk_bkg_sigma", "chk_bkg_frac",
-    "chk_shape_box_dchi2", "chk_shape_step_dbic", "chk_size_rp_fail", "chk_size_rp_flag", "chk_size_kb_fail",
-    "chk_size_kb_flag", "chk_size_crowd", "chk_size_dchi2", "chk_density_q", "chk_density_dchi2",
-    "chk_density_short", "chk_centroid_S", "chk_centroid_flag_arcsec", "chk_centroid_fail_arcsec",
-    "chk_odd_even_z", "chk_odd_even_fail_z", "chk_duo_depth_sys", "chk_sec_snr", "chk_sec_depth",
-    "chk_sec_any_snr", "chk_sec_consistent_z", "chk_sec_consistent_sys", "chk_sec_albedo",
-    "chk_sec_albedo_thermal",
+    "chk_edge_t14", "chk_edge_coverage", "chk_edge_share", "chk_edge_fail_t14", "chk_dump_t14", "chk_bkg_sigma",
+    "chk_bkg_frac", "chk_shape_box_dchi2", "chk_shape_step_dbic", "chk_size_rp_fail", "chk_size_rp_flag",
+    "chk_size_kb_fail", "chk_size_kb_flag", "chk_size_crowd", "chk_size_dchi2", "chk_density_q", "chk_density_dchi2",
+    "chk_density_short", "chk_centroid_S", "chk_centroid_flag_arcsec", "chk_centroid_fail_arcsec", "chk_odd_even_z",
+    "chk_odd_even_fail_z", "chk_duo_depth_sys", "chk_sec_snr", "chk_sec_depth", "chk_sec_any_snr",
+    "chk_sec_consistent_z", "chk_sec_consistent_sys", "chk_sec_albedo", "chk_sec_albedo_thermal",
 }
 
 
@@ -122,10 +121,14 @@ EDGE_DIPS = START + np.array([0.3, 11.9, 4.0, 8.0])
 
 
 @pytest.fixture(scope="module")
-def edge_results():
+def edge_star():
     nan = lambda t: (np.abs(t - EDGE_DIPS[2] + 0.01) < 0.04) | (np.abs(t - EDGE_DIPS[3]) < 0.01)
-    star = make_star(10, lambda t: np.prod([box(t, x, 0.2, 2000e-6) for x in EDGE_DIPS], axis=0), seed=10, nan=nan)
-    return [by_name(run_checks(star, candidate(star, "mono", [x], 0.2, 2000e-6), st(star)), "gap_edge")
+    return make_star(10, lambda t: np.prod([box(t, x, 0.2, 2000e-6) for x in EDGE_DIPS], axis=0), seed=10, nan=nan)
+
+
+@pytest.fixture(scope="module")
+def edge_results(edge_star):
+    return [by_name(run_checks(edge_star, candidate(edge_star, "mono", [x], 0.2, 2000e-6), st(edge_star)), "gap_edge")
             for x in EDGE_DIPS]
 
 
@@ -199,6 +202,16 @@ def test_centroid_small_shift_passes(deep):
 def test_gap_edge_flags(edge_results):
     near_edge, control = edge_results[:2]
     assert near_edge.status == "flag" and control.status == "pass"
+
+
+def test_gap_edge_fails_within_the_fail_distance(edge_star, monkeypatch):
+    cand = candidate(edge_star, "mono", [EDGE_DIPS[0]], 0.2, 2000e-6)  # 0.3 d = 1.5 T14 after the first cadence
+    gap_edge = lambda: by_name(run_checks(edge_star, cand, st(edge_star)), "gap_edge")
+    monkeypatch.setitem(config.TH, "chk_edge_fail_t14", 1.0)
+    assert gap_edge().status == "flag"
+    monkeypatch.setitem(config.TH, "chk_edge_fail_t14", 2.0)
+    r = gap_edge()
+    assert r.status == "fail" and r.note == "1 of 1 events within 2 T14 of a gap or edge"
 
 
 def test_gap_edge_coverage_flags(edge_results):

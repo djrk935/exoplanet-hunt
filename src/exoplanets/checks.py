@@ -37,7 +37,8 @@ PERIOD_MATCH = 0.01  # another periodic candidate within 1% of P, P/2 or 2P keep
 
 _THRESHOLDS = dict(
     gap_edge="flag: an event within {chk_edge_t14:g} T14 of a gap or sector edge, or with under {chk_edge_coverage:g} "
-             "of its in-transit cadences good (periodic: affected weight share >= {chk_edge_share:g})",
+             "of its in-transit cadences good (periodic: affected weight share >= {chk_edge_share:g}); fail: the same "
+             "by distance alone, within {chk_edge_fail_t14:g} T14",
     momentum_dump="flag: a momentum dump within {chk_dump_t14:g} T14 of an event (periodic: affected weight share "
                   ">= {chk_edge_share:g})",
     background="flag: Z > {chk_bkg_sigma:g} and excess >= {chk_bkg_frac:g} of the flux deficit",
@@ -391,9 +392,13 @@ def _affected(ctx, hit, what):
 
 def _gap_edge(ctx):
     te, T = np.array([e.t0 for e in ctx.cand.events]), ctx.T
-    hit = ((_dist_gap_edge(ctx.star, te) < THRESH["chk_edge_t14"] * T)
+    dist = _dist_gap_edge(ctx.star, te)
+    hit = ((dist < THRESH["chk_edge_t14"] * T)
            | (_count(ctx.tv, te, T / 2) < THRESH["chk_edge_coverage"] * T / CADENCE_D))
-    return _affected(ctx, hit, "near a gap or edge, or thinly covered")
+    status, value, note = _affected(ctx, hit, "near a gap or edge, or thinly covered")
+    f = THRESH["chk_edge_fail_t14"]
+    near, _, near_note = _affected(ctx, dist < f * T, f"within {f:g} T14 of a gap or edge")
+    return ("fail", value, near_note) if near == "flag" else (status, value, note)
 
 
 def _momentum_dump(ctx):

@@ -18,9 +18,11 @@ P_MAX_D = 40.0
 
 TH = dict(
     mono_trigger=10.0,
-    mono_candidate=15.0,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): lowest cut meeting 0.05 FA per inverted copy
+    mono_candidate=18.5,
     duo_each=7.0,
-    duo_combined=12.0,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): the floor: higher cuts only lose injections
+    duo_combined=9.8,
     sde=9.0,
     periodic_snr=7.1,
     per_transit_snr=3.0,
@@ -30,6 +32,8 @@ TH = dict(
     chk_edge_t14=2.0,
     chk_edge_coverage=0.75,
     chk_edge_share=0.5,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): fails 53 of 82 FAs, 6 of 94 recovered injections
+    chk_edge_fail_t14=0.25,  # gap_edge fails by distance within this many T14; 0 keeps it flag-only
     chk_dump_t14=1.0,
     chk_bkg_sigma=3.0,
     chk_bkg_frac=0.3,
@@ -53,7 +57,8 @@ TH = dict(
     chk_sec_snr=3.0,
     chk_sec_depth=0.1,
     chk_sec_any_snr=7.0,
-    chk_sec_consistent_z=3.0,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): fails 16 of 82 FAs (3 periodic), no planet
+    chk_sec_consistent_z=0.0,
     chk_sec_consistent_sys=0.05,
     chk_sec_albedo=1.0,
     chk_sec_albedo_thermal=1.5,
