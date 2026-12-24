@@ -129,9 +129,9 @@ class Item:
     peers: list
 
 
-def load_run(run_dir):
-    """The candidates of a run directory as Items, in candidates.jsonl order; ValueError when run.json or a check or
-    novelty line is missing."""
+def load_run(run_dir, only=None):
+    """The candidates of a run directory as Items, in candidates.jsonl order, or just the one with id `only` (analysed
+    alone; ValueError when it is unknown); ValueError when run.json or a check or novelty line is missing."""
     run_dir = Path(run_dir)
     try:
         day = json.loads((run_dir / "run.json").read_text())["catalog_day"]
@@ -143,6 +143,10 @@ def load_run(run_dir):
         missing = [c.id for c in cands if c.id not in table]
         if missing:
             raise ValueError(f"missing from {what}: {', '.join(missing)}")
+    if only is not None:
+        if only not in {c.id for c in cands}:
+            raise ValueError(f"unknown candidate id: {only}")
+        cands = [c for c in cands if c.id == only]
     path = run_dir / "stellar.jsonl"
     rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
     stellar = {int(r["tic"]): r for r in rows}

@@ -45,10 +45,7 @@ def exofop_row(item, today):
 def write_dossier(run_dir, cand_id):
     """Write run_dir/dossiers/{id}/ (report.md, the six PNGs, exofop_row.txt); returns the report path."""
     run_dir = Path(run_dir)
-    items = {i.cand.id: i for i in load_run(run_dir)}
-    if cand_id not in items:
-        raise ValueError(f"unknown candidate id: {cand_id}")
-    item = items[cand_id]
+    item = load_run(run_dir, only=cand_id)[0]
     c, a = item.cand, item.a
     out = run_dir / "dossiers" / cand_id
     plots.draw_all(item.star, c, a, item.results, out)

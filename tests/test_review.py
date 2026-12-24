@@ -194,3 +194,28 @@ def test_shared_event_groups():
     cands = [c("per", 1, "periodic", [10.0, 20.0, 30.0], 10.0), c("duo", 1, "duo", [20.001, 45.0]),
              c("mono", 1, "mono", [60.0]), c("other", 2, "mono", [20.0])]
     assert sorted(map(sorted, groups(cands))) == [["duo", "per"], ["mono"], ["other"]]
+
+
+def test_decision_rejects_unhashable_id_and_odd_length(server, tmp_run):
+    assert post(server, dict(id=[1], verdict="keep"))[0] == 400
+    assert post(server, dict(id={"a": 1}, verdict="keep"))[0] == 400
+    conn = http.client.HTTPConnection("127.0.0.1", server.server_address[1], timeout=10)
+    conn.putrequest("POST", "/decision")
+    conn.putheader("Content-Type", "application/json")
+    conn.putheader("Content-Length", "\u00b2")
+    conn.endheaders()
+    assert conn.getresponse().status == 411
+    conn.close()
+    assert not (tmp_run / "decisions.json").exists()
+
+
+def test_dossier_analyses_only_its_candidate(tmp_run, monkeypatch):
+    from exoplanets.review import build
+    seen = []
+    real = build.analyse
+    monkeypatch.setattr(build, "analyse", lambda star, cand: seen.append(cand.id) or real(star, cand))
+    with pytest.raises(ValueError, match="unknown candidate id"):
+        write_dossier(tmp_run, "nope")
+    assert seen == []
+    write_dossier(tmp_run, f"{TIC}-mono")
+    assert seen == [f"{TIC}-mono"]

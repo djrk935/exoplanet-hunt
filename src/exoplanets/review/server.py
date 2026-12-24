@@ -58,7 +58,7 @@ class Handler(SimpleHTTPRequestHandler):
         if self.headers.get("Content-Type", "").split(";")[0].strip().lower() != "application/json":
             return 415, "Content-Type must be application/json"
         length = self.headers.get("Content-Length", "")
-        if not length.isdigit():
+        if not (length.isascii() and length.isdigit()):
             return 411, "Content-Length required"
         if int(length) > BODY_MAX:
             return 413, "body too large"
@@ -69,7 +69,7 @@ class Handler(SimpleHTTPRequestHandler):
         if not isinstance(d, dict) or not set(d) <= {"id", "verdict", "note"}:
             return 400, "body must be an object with id, verdict and note"
         note = d.get("note", "")
-        if d.get("id") not in self.server.ids:
+        if not isinstance(d.get("id"), str) or d["id"] not in self.server.ids:
             return 400, "unknown candidate id"
         if d.get("verdict") not in VERDICTS:
             return 400, "verdict must be keep, reject or unsure"
