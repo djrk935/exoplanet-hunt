@@ -38,8 +38,33 @@ def test_tic_int64(known):
 
 
 def test_columns_and_sources(known):
-    assert list(known.columns) == ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm", "disposition"]
+    assert list(known.columns) == ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm",
+                                   "disposition", "period_err_d", "epoch_err_d"]
     assert set(known.source) == {"toi", "ctoi", "archive"}
+
+
+def test_timing_errors_carried(known):
+    row = lambda name: known.loc[known.name == name].iloc[0]  # noqa: E731
+    assert (row("WASP-46 b").epoch_err_d, row("WASP-46 b").period_err_d) == (0.00026, 2.1e-07)
+    assert (row("17361.01").epoch_err_d, row("17361.01").period_err_d) == (0.0021, 0.00012)
+    assert (row("Kepler-1711 b").epoch_err_d, row("Kepler-1711 b").period_err_d) == (0.0015, 0.0004)
+    assert np.isnan(row("TOI-SINGLE").epoch_err_d) and np.isnan(row("TOI-SINGLE").period_err_d)
+
+
+def test_archive_query_asks_for_timing_errors():
+    assert "pl_orbpererr1" in catalogs.URLS["pscomppars"] and "pl_tranmiderr1" in catalogs.URLS["pscomppars"]
+
+
+def test_archive_snapshot_without_timing_errors_loads(tmp_path):
+    # snapshots fetched before the archive query asked for the errors have no such columns: the errors are NaN
+    d = tmp_path / "catalogs" / DAY
+    d.mkdir(parents=True)
+    shutil.copy(FIX / "toi_small.csv", d / "toi.csv")
+    shutil.copy(FIX / "ctoi_small.csv", d / "ctoi.csv")
+    pd.read_csv(FIX / "pscomppars_small.csv").drop(columns=["pl_orbpererr1", "pl_tranmiderr1"]).to_csv(
+        d / "pscomppars.csv", index=False)
+    arc = catalogs.load_known(DAY, root=tmp_path).query("source == 'archive'")
+    assert len(arc) == 3 and arc[["period_err_d", "epoch_err_d"]].isna().all().all()
 
 
 def test_archive_depth_percent_to_ppm(known):

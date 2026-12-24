@@ -16,10 +16,12 @@ URLS = {
     "toi": "https://exofop.ipac.caltech.edu/tess/download_toi.php?sort=toi&output=csv",
     "ctoi": "https://exofop.ipac.caltech.edu/tess/download_ctoi.php?sort=ctoi&output=csv",
     "pscomppars": "https://exoplanetarchive.ipac.caltech.edu/TAP/sync?query=select+tic_id,pl_name,pl_orbper,"
-    "pl_tranmid,pl_trandur,pl_trandep,tran_flag+from+pscomppars+where+tic_id+is+not+null&format=csv",
+    "pl_tranmid,pl_trandur,pl_trandep,tran_flag,pl_orbpererr1,pl_tranmiderr1+from+pscomppars+where+tic_id+is+not+null"
+    "&format=csv",
 }
 TCE_PAGE = "https://archive.stsci.edu/tess/bulk_downloads/bulk_downloads_tce.html"
-KNOWN_COLS = ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm", "disposition"]
+KNOWN_COLS = ["tic", "source", "name", "period_d", "epoch_bjd", "duration_h", "depth_ppm", "disposition",
+              "period_err_d", "epoch_err_d"]
 TIC_COLS = ["tic", "rad", "mass", "rho", "teff", "tmag", "contratio", "lumclass"]
 
 
@@ -35,9 +37,11 @@ def _period(s: pd.Series) -> pd.Series:
     return s.astype(float).where([has_period(p) for p in s.astype(float)])
 
 
-def _frame(df, source, name, period, epoch, dur, depth, disp, depth_scale=1.0) -> pd.DataFrame:
+def _frame(df, source, name, period, epoch, dur, depth, disp, period_err, epoch_err, depth_scale=1.0) -> pd.DataFrame:
     n = len(df)
     num = lambda c: pd.to_numeric(df[c], errors="coerce") if c else pd.Series(np.nan, index=df.index)
+    # timing errors are optional: archive snapshots fetched before the query asked for them lack the columns
+    err = lambda c: num(c if c in df.columns else None)
     return pd.DataFrame({
         "tic": df["TIC ID" if source != "archive" else "tic_id"].map(parse_tic).astype(np.int64),
         "source": [source] * n,
@@ -47,6 +51,8 @@ def _frame(df, source, name, period, epoch, dur, depth, disp, depth_scale=1.0) -
         "duration_h": num(dur),
         "depth_ppm": num(depth) * depth_scale,
         "disposition": disp,
+        "period_err_d": err(period_err),
+        "epoch_err_d": err(epoch_err),
     })
 
 
@@ -59,12 +65,12 @@ def load_known(day: str, root: Path | None = None) -> pd.DataFrame:
     ctoi_disp = ctoi["TFOPWG Disposition"].fillna(ctoi["User Disposition"])
     parts = [
         _frame(toi, "toi", toi_name, "Period (days)", "Epoch (BJD)", "Duration (hours)", "Depth (ppm)",
-               toi["TFOPWG Disposition"].fillna("")),
+               toi["TFOPWG Disposition"].fillna(""), "Period (days) err", "Epoch (BJD) err"),
         _frame(ctoi, "ctoi", ctoi["CTOI"].astype(str), "Period (days)", "Transit Epoch (BJD)", "Duration (hrs)",
-               "Depth ppm", ctoi_disp.fillna("")),
+               "Depth ppm", ctoi_disp.fillna(""), "Period (days) Error", "Transit Epoch (BJD) err"),
         # pl_trandep is in percent
         _frame(arc, "archive", arc["pl_name"], "pl_orbper", "pl_tranmid", "pl_trandur", "pl_trandep", "confirmed",
-               depth_scale=1e4),
+               "pl_orbpererr1", "pl_tranmiderr1", depth_scale=1e4),
     ]
     return pd.concat(parts, ignore_index=True)[KNOWN_COLS]
 

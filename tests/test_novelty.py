@@ -1,7 +1,10 @@
 """Novelty labels on hand-built catalogs and candidates; no network."""
+import math
 
 import pandas as pd
+import pytest
 
+from exoplanets import novelty
 from exoplanets.catalogs import KNOWN_COLS
 from exoplanets.novelty import label, read_labels, write_labels
 from exoplanets.search import Candidate, Event
@@ -37,7 +40,97 @@ PL = dict(period_d=10.0, epoch_bjd=OFF + 1500.0)  # a 10-d planet, transit at BT
 def test_periodic_match_harmonic():
     c = cand("periodic", [ev(1500.0), ev(1520.0), ev(1540.0)], period=20.0)
     lab, m = label(c, known(PL | dict(source="archive", disposition="confirmed")), EMPTY_T)
-    assert lab == "KNOWN-PLANET" and m[0]["m"] == 2 and m[0]["events"] == [0, 1, 2]
+    assert lab == "KNOWN-PLANET" and m[0]["m"] == [2, 2, 2] and m[0]["events"] == [0, 1, 2]
+
+
+def test_harmonic_matches_on_any_catalog_cycle():
+    # a 2P or 3P candidate's transits are a subset of the row's, starting on any of its cycles (C1)
+    k = known(PL | dict(source="archive", disposition="confirmed"))
+    for period, start in ((20.0, 1510.0), (30.0, 1510.0), (30.0, 1520.0)):
+        c = cand("periodic", [ev(start + j * period) for j in range(3)], period=period)
+        lab, m = label(c, k, EMPTY_T)
+        assert lab == "KNOWN-PLANET" and m[0]["m"] == [period / 10] * 3, (period, start)
+
+
+ERR = dict(period_err_d=0.001, epoch_err_d=0.002)  # sigma_t(n = 50) = hypot(0.002, 0.05) = 0.05 d
+
+
+def test_catalog_timing_errors_widen_tol_on_the_step_p_grid():
+    # events 0.12 d after cycles 50-52: beyond tol (1.5 h = 0.0625 d), within tol + 3 sigma_t (about 0.21 d)
+    times = [2000.12, 2010.12, 2020.12]
+    per = cand("periodic", [ev(t) for t in times], period=10.0)
+    assert label(per, known(PL | ERR), EMPTY_T)[0] == "KNOWN-CANDIDATE"
+    assert label(cand("mono", [ev(2000.12)]), known(PL | ERR), EMPTY_T)[0] == "KNOWN-CANDIDATE"
+    assert label(per, known(PL), EMPTY_T)[0] == "NEW"  # a missing sigma widens nothing
+    assert label(per, known(PL | dict(period_err_d=0.001)), EMPTY_T)[0] == "KNOWN-CANDIDATE"
+    half = cand("periodic", [ev(2000.12 + 5 * j) for j in range(3)], period=5.0)  # the P/2 grid is not widened
+    assert label(half, known(PL | ERR), EMPTY_T)[0] == "NEW"
+
+
+def test_ephemeris_too_uncertain_is_shown_not_matched():
+    # sigma_P = 0.01 d: at cycle 50, 3 sigma_t = 1.5 d passes the 0.1 P = 1 d cap, so tol widens by 1 d only
+    k = known(PL | dict(period_err_d=0.01, epoch_err_d=0.002))
+    lab, rows = label(cand("mono", [ev(2001.3)]), k, EMPTY_T)  # inside tol + 3 sigma_t, outside the capped tol
+    assert lab == "NEW" and rows[0]["events"] == [] and rows[0]["too_uncertain"] is True
+    lab, rows = label(cand("mono", [ev(2000.9)]), k, EMPTY_T)  # inside the capped tol: a match
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["too_uncertain"] is False
+    assert label(cand("mono", [ev(2003.0)]), k, EMPTY_T)[1][0]["too_uncertain"] is False  # beyond 3 sigma_t too
+
+
+def test_duration_gate_waived_only_at_m1_when_every_event_aligns():
+    k = known(PL | dict(duration_h=10.0))  # D_cand / D_row = 3 / 10 fails the gate
+    on = cand("periodic", [ev(1500.0 + 10 * j) for j in range(3)], period=10.0)
+    assert label(on, k, EMPTY_T)[0] == "KNOWN-CANDIDATE"
+    off = cand("periodic", [ev(1500.0), ev(1510.0), ev(1520.3)], period=10.0)
+    assert label(off, k, EMPTY_T)[0] == "NEW"
+    assert label(cand("periodic", [ev(1500.0 + 20 * j) for j in range(3)], period=20.0), k, EMPTY_T)[0] == "NEW"
+    assert label(cand("mono", [ev(1500.0)]), k, EMPTY_T)[0] == "NEW"
+
+
+def test_periodic_from_transits_of_two_known_planets_is_known():
+    # each event is a transit of one of two planets, at a period neither has (R62: per-event coverage at m = 1)
+    k = known(PL | dict(source="archive", disposition="confirmed"),
+              dict(period_d=7.0, epoch_bjd=OFF + 1504.0, source="archive", disposition="confirmed"))
+    c = cand("periodic", [ev(1510.0), ev(1525.0), ev(1530.0)], period=13.0)
+    lab, rows = label(c, k, EMPTY_T)
+    assert lab == "KNOWN-PLANET" and [r["events"] for r in rows] == [[0, 2], [1]]
+    assert [r["m"] for r in rows] == [[1, 1], [1]]
+    lab, rows = label(cand("periodic", [ev(1510.0), ev(1525.0), ev(1535.5)], period=12.75), k, EMPTY_T)
+    assert lab == "NEW" and [r["events"] for r in rows] == [[0], [1]]
+    on_half = cand("periodic", [ev(1505.0), ev(1525.0), ev(1530.0)], period=12.5)  # 1505 is on PL's P/2 grid only
+    assert label(on_half, k, EMPTY_T)[0] == "NEW"
+
+
+def test_rows_list_every_same_star_row_with_offsets():
+    k = known(PL | ERR | dict(name="TOI-1.01"), PL | dict(tic=7, name="other star"),
+              dict(period_d=NAN, epoch_bjd=OFF + 1490.0, name="single"))
+    t = tces(dict(period_d=10.0, epoch_bjd=OFF + 1500.0))
+    lab, rows = label(cand("mono", [ev(2001.7)]), k, t)
+    assert lab == "NEW" and [(r["kind"], r.get("name")) for r in rows] == [
+        ("known", "TOI-1.01"), ("known", "single"), ("tce", None)]
+    toi, single, tce = rows
+    assert toi["events"] == [] and toi["offset_h"] == pytest.approx(1.7 * 24)
+    assert toi["offset_sigma"] == pytest.approx(1.7 / math.hypot(0.002, 50 * 0.001))  # cycle 50
+    assert single["offset_h"] == pytest.approx(511.7 * 24) and single["offset_sigma"] is None
+    assert tce["offset_h"] == pytest.approx(1.7 * 24) and tce["offset_sigma"] is None
+    per = cand("periodic", [ev(2000.0), ev(2010.3), ev(2019.9)], period=9.95)  # largest offset over the events
+    assert label(per, k, t)[1][0]["offset_h"] == pytest.approx(0.3 * 24)
+
+
+def test_mono_or_duo_overlapping_a_predicted_transit_is_flagged_not_known():
+    # R62c: a 0.4-d box around a 3-h planet's predicted transit fails the duration gate; the row says it overlaps
+    lab, rows = label(cand("mono", [ev(1510.1, 0.4)]), known(PL), EMPTY_T)
+    assert lab == "NEW" and rows[0]["events"] == [] and rows[0]["overlaps"] == [0]
+    duo = cand("duo", [ev(1520.0), ev(1540.1, 0.4)], period=20.1)
+    lab, rows = label(duo, known(PL | dict(disposition="CP")), EMPTY_T)
+    assert lab == "NEW" and rows[0]["events"] == [0] and rows[0]["overlaps"] == [1]
+    assert label(cand("mono", [ev(1510.3, 0.4)]), known(PL), EMPTY_T)[1][0]["overlaps"] == []  # boxes apart
+    assert label(cand("mono", [ev(1510.1, 0.4)]), EMPTY_K, tces(PL))[1][0]["overlaps"] == []  # known rows only
+
+
+def test_each_matched_event_keeps_its_multiplier():
+    lab, rows = label(cand("duo", [ev(1520.0), ev(1525.0)], period=5.0), known(PL), EMPTY_T)
+    assert lab == "KNOWN-CANDIDATE" and rows[0]["events"] == [0, 1] and rows[0]["m"] == [1, 1 / 2]
 
 
 def test_period_zero_toi_matched_by_epoch():
@@ -56,7 +149,9 @@ def test_tce_only():
 
 
 def test_new():
-    assert label(cand("mono", [ev(1501.7)]), known(PL), EMPTY_T) == ("NEW", [])
+    lab, rows = label(cand("mono", [ev(1501.7)]), known(PL), EMPTY_T)
+    assert lab == "NEW" and len(rows) == 1 and rows[0]["events"] == [] and rows[0]["m"] == []
+    assert label(cand("mono", [ev(1501.7)]), EMPTY_K, EMPTY_T) == ("NEW", [])
 
 
 def test_btjd_vs_bjd():
@@ -113,6 +208,17 @@ def test_write_read_labels_round_trip(tmp_path):
     assert list(back) == ["b", "a"] and back["a"] == ("NEW", [])
     assert back["b"][1][0]["depth_ppm"] == 1000.0 and back["b"][1][0]["events"] == [0]
     assert [p.name for p in tmp_path.iterdir()] == ["novelty.jsonl"]
+
+
+def test_write_labels_syncs_before_the_rename(tmp_path, monkeypatch):
+    synced = []
+    monkeypatch.setattr(novelty.os, "fsync", lambda fd: synced.append(fd))
+    write_labels(tmp_path, {"a": ("NEW", [])})
+    assert len(synced) == 1 and read_labels(tmp_path) == {"a": ("NEW", [])}
+    monkeypatch.setattr(novelty.json, "dumps", lambda *a, **k: 1 / 0)
+    with pytest.raises(ZeroDivisionError):
+        write_labels(tmp_path, {"b": ("NEW", [])})
+    assert [p.name for p in tmp_path.iterdir()] == ["novelty.jsonl"]  # no stale .part
 
 
 def test_nan_fields_read_back_as_none(tmp_path):
