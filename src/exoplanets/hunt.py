@@ -2,9 +2,10 @@
 import json
 import os
 import shutil
-from urllib.error import HTTPError
+import time
 from datetime import datetime, timezone
 from pathlib import Path
+from urllib.error import HTTPError
 
 import numpy as np
 import pandas as pd
@@ -14,6 +15,7 @@ from . import _core, blindtest, catalogs, checks, config, fetch, manifest, novel
 DEFAULT_SEED = 20261224
 BATCH = 25  # stars downloaded and processed per step (about 1 GB at 20 sectors each)
 DEFAULT_FILE_MB = 2.0  # mean SPOC 2-min file when none are on disk to measure
+DERIVED_PER_RAW = 0.37  # prepared npz bytes per raw FITS byte, measured on the 385 blind-test stars (929 MB / 2.5 GB)
 
 
 def _file_bytes() -> float:
@@ -43,8 +45,10 @@ def select(min_sectors=10, max_tmag=13.0, limit=1000, seed=DEFAULT_SEED) -> dict
 
 # ---------------------------------------------------------------- run
 
-def _targets() -> pd.DataFrame:
-    t = pd.read_csv(config.DATA_DIR / "hunt" / "targets.csv", dtype={"sectors": str})
+def _targets(run_dir: Path) -> pd.DataFrame:
+    """The run's targets: its own copy of targets.csv once it has started, else DATA_DIR/hunt/targets.csv."""
+    copy = run_dir / "targets.csv"
+    t = pd.read_csv(copy if copy.exists() else config.DATA_DIR / "hunt" / "targets.csv", dtype={"sectors": str})
     t["sectors"] = t.sectors.map(lambda s: [int(x) for x in s.split()])
     return t
 
@@ -100,22 +104,60 @@ def _permanent(e) -> bool:
     return isinstance(e, HTTPError) and 400 <= e.code < 500 and e.code not in (408, 429)
 
 
-def run(run_id=None, batch=BATCH) -> Path:
-    """Run every stage on DATA_DIR/hunt/targets.csv, all sectors, no flux inversion, into DATA_DIR/runs/run_id
-    (set name "hunt"). Stars are downloaded and processed `batch` at a time. Each finished star is saved as
-    stars/{tic}/ and the run-level files are rewritten from the saved stars after every batch and on interruption,
-    so a re-run with the same run_id skips finished stars and completes the run. A star that raises is recorded in
-    errors.jsonl; a resume retries it. A permanent download error (HTTP 4xx other than 408/429) is that star's error
-    (stage "download"); any other download failure stops the run, and a re-run retries it."""
-    run_id = run_id or f"hunt-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
-    run_dir = config.DATA_DIR / "runs" / run_id
-    targets = _targets()
-    urls = blindtest.star_urls(targets)
-    tics = list(urls)
+def _unfinished() -> str | None:
+    """The id of the newest hunt run that still has a star to do (never run, or errored), else None."""
+    found = []
+    for f in (config.DATA_DIR / "runs").glob("*/run.json"):
+        meta = json.loads(f.read_text())
+        if meta.get("set_name") == "hunt":
+            found.append((meta["created_utc"], f.parent.name))
+    for _, name in sorted(found, reverse=True):
+        d = config.DATA_DIR / "runs" / name
+        if any(_failed(d / "stars" / str(t)) for t in _targets(d).tic):
+            return name
+    return None
+
+
+def _check_space(urls) -> None:
+    """Raise OSError when the free space under DATA_DIR is short of the raw files still to download plus the
+    prepared light curves of these stars (urls: one list of URLs per star)."""
+    files = [u for us in urls for u in us]
+    need = _file_bytes() * (sum(not fetch.local_path(u).exists() for u in files) + DERIVED_PER_RAW * len(files))
+    free = shutil.disk_usage(config.DATA_DIR).free
+    if need > free:
+        raise OSError(f"about {need / 1e9:.1f} GB needed under {config.DATA_DIR} for the raw files still to download "
+                      f"and the prepared light curves, {free / 1e9:.1f} GB free")
+
+
+def run(run_id=None, batch=BATCH, new=False) -> Path:
+    """Run every stage on the hunt targets, all sectors, no flux inversion, into DATA_DIR/runs/run_id (set name
+    "hunt"), and return the run folder. Without run_id it resumes the newest hunt run that still has a star to do,
+    or starts a fresh one when there is none or `new` is set. A run copies DATA_DIR/hunt/targets.csv at its first
+    start and a resume reads that copy, so a later select never changes it. The run folder is printed before the
+    first batch, then one line per star; the run stops before downloading when the disk is short (_check_space).
+    Stars are downloaded and processed `batch` at a time. Each finished star is saved as stars/{tic}/ and the
+    run-level files are rewritten from the saved stars after every batch and on interruption, so a resume skips
+    finished stars and completes the run. A star that raises is recorded in errors.jsonl; a resume retries it. A
+    permanent download error (HTTP 4xx other than 408/429) is that star's error (stage "download"); any other
+    download failure stops the run, and a resume retries it."""
+    runs = config.DATA_DIR / "runs"
+    if run_id is None and not new:
+        run_id = _unfinished()
+    if run_id is None:
+        base = run_id = f"hunt-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+        k = 1
+        while (runs / run_id).exists():  # a fresh run never resumes another started in the same second
+            k += 1
+            run_id = f"{base}-{k}"
+    run_dir = runs / run_id
     meta_path = run_dir / "run.json"
     if run_dir.exists() and (not meta_path.exists() or json.loads(meta_path.read_text()).get("set_name") != "hunt"):
         raise FileExistsError(run_dir)
-    if meta_path.exists():
+    resumed = meta_path.exists()
+    targets = _targets(run_dir)
+    urls = blindtest.star_urls(targets)
+    tics = list(urls)
+    if resumed:
         day = json.loads(meta_path.read_text())["catalog_day"]
     else:
         day = blindtest.latest_day()
@@ -124,11 +166,17 @@ def run(run_id=None, batch=BATCH) -> Path:
             "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"), "n_stars": len(tics),
             "max_sectors": max((len(s) for s in targets.sectors), default=0), "invert": False,
             "build_info": _core.build_info()}, indent=1))
-    known, tces = catalogs.load_known(day), catalogs.fetch_tces(day)
-    rows = {int(r["tic"]): r for r in catalogs.fetch_tic_params(tics).to_dict("records")}
+    if not (run_dir / "targets.csv").exists():
+        blindtest._write(run_dir / "targets.csv", (config.DATA_DIR / "hunt" / "targets.csv").read_text())
     stars = run_dir / "stars"
     stars.mkdir(exist_ok=True)
     todo = [t for t in tics if _failed(stars / str(t))]
+    print(f"{'resuming' if resumed else 'starting'} hunt run {run_dir}: {len(todo)} of {len(tics)} stars to do",
+          flush=True)
+    _check_space([urls[t] for t in todo])
+    known, tces = catalogs.load_known(day), catalogs.fetch_tces(day)
+    rows = {int(r["tic"]): r for r in catalogs.fetch_tic_params(tics).to_dict("records")}
+    done = 0
     try:
         for i in range(0, len(todo), batch):
             part = todo[i : i + batch]
@@ -138,7 +186,7 @@ def run(run_id=None, batch=BATCH) -> Path:
             except Exception:
                 batch_ok = False  # find the failing star below, one star at a time
             for tic in part:
-                result = error = None
+                start, result, error = time.monotonic(), None, None
                 try:
                     if not batch_ok:
                         fetch.download(urls[tic])
@@ -147,7 +195,6 @@ def run(run_id=None, batch=BATCH) -> Path:
                         raise  # transient: stop the run, a re-run retries
                     e.stage = "download"
                     error = blindtest.error_row(tic, e)
-                    print(f"TIC {tic}: download failed, {error['error']}")
                 if error is None:
                     try:
                         result = blindtest.process_star(tic, [fetch.local_path(u) for u in urls[tic]], rows.get(tic),
@@ -156,8 +203,11 @@ def run(run_id=None, batch=BATCH) -> Path:
                         raise
                     except BaseException as e:  # a Rust panic derives from BaseException
                         error = blindtest.error_row(tic, e)
-                        print(f"TIC {tic}: {error['stage']} failed, {error['error']}")
                 _commit(stars / str(tic), tic, result, error, rows.get(tic) or {})
+                done += 1
+                what = f"{len(result['cands'])} candidates" if result else f"{error['stage']} failed: {error['error']}"
+                print(f"[{done}/{len(todo)}] TIC {tic}: {len(urls[tic])} sectors, {time.monotonic() - start:.0f} s, "
+                      f"{what}", flush=True)
             _merge(run_dir, tics)
     finally:
         _merge(run_dir, tics)

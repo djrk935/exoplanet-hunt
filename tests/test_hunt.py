@@ -1,11 +1,11 @@
 """Hunt: star selection, the durable run and the review filter. No network."""
 import json
+import types
+import urllib.error
 
 import numpy as np
 import pandas as pd
 import pytest
-
-import urllib.error
 
 from exoplanets import blindtest, catalogs, config, fetch, hunt, manifest, search
 from synth import noisy_flux
@@ -113,6 +113,77 @@ def test_interrupted_run_resumes_and_matches_a_clean_run(tmp_data, monkeypatch):
     calls.clear()
     hunt.run("h2", batch=1)
     assert calls == [333] and outputs(run_dir) == clean  # only the errored star is retried
+
+
+def interrupt_first(monkeypatch, tic):
+    """Make blindtest.process_star raise KeyboardInterrupt the first time it reaches star `tic`; returns the calls."""
+    real, calls, fired = blindtest.process_star, [], []
+
+    def flaky(t, *a, **k):
+        calls.append(t)
+        if t == tic and not fired:
+            fired.append(t)
+            raise KeyboardInterrupt
+        return real(t, *a, **k)
+
+    monkeypatch.setattr(blindtest, "process_star", flaky)
+    return calls
+
+
+def test_bare_run_resumes_the_newest_unfinished_hunt_run(tmp_data, monkeypatch, capsys):
+    setup_hunt(tmp_data, monkeypatch)
+    calls = interrupt_first(monkeypatch, 222)
+    with pytest.raises(KeyboardInterrupt):
+        hunt.run(batch=1)
+    (run_dir,) = (tmp_data / "runs").iterdir()
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"starting hunt run {run_dir}: 3 of 3 stars to do"  # printed before the first batch
+    assert out[1].startswith("[1/3] TIC 111: 1 sectors, ") and out[1].endswith(" candidates") and len(out) == 2
+    calls.clear()
+    assert hunt.run(batch=1) == run_dir and calls == [222, 333]  # resumed: 111 is not run again
+    out = capsys.readouterr().out.splitlines()
+    assert out[0] == f"resuming hunt run {run_dir}: 2 of 3 stars to do"
+    assert out[2].startswith("[2/2] TIC 333: 1 sectors, ") and " s, prepare failed: " in out[2]
+    calls.clear()
+    assert hunt.run(batch=1) == run_dir and calls == [333]  # an errored star is still to do
+    new = hunt.run(batch=1, new=True)
+    assert new != run_dir and calls == [333, 111, 222, 333]
+
+
+def test_bare_run_picks_the_newest_unfinished_run_and_starts_one_when_all_are_finished(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)  # 333 is corrupt, so these runs stay unfinished
+    for run_id, created in (("b", "2026-12-20T00:00:00+00:00"), ("a", "2026-12-21T00:00:00+00:00")):
+        meta = hunt.run(run_id) / "run.json"
+        meta.write_text(json.dumps(json.loads(meta.read_text()) | {"created_utc": created}))
+    assert hunt.run() == tmp_data / "runs" / "a"
+    (tmp_data / "hunt" / "targets.csv").write_text("tic,sectors,tmag,n_sectors\n111,1,9.0,1\n")
+    done = hunt.run(new=True)
+    assert done not in (tmp_data / "runs" / "a", tmp_data / "runs" / "b") and not (done / "errors.jsonl").exists()
+    for run_id in ("a", "b"):
+        (tmp_data / "runs" / run_id / "run.json").unlink()  # no longer hunt runs
+    assert hunt.run() not in (done, tmp_data / "runs" / "a", tmp_data / "runs" / "b")  # done is finished
+
+
+def test_resume_reads_the_targets_the_run_started_with(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    calls = interrupt_first(monkeypatch, 222)
+    with pytest.raises(KeyboardInterrupt):
+        hunt.run("t1", batch=1)
+    (tmp_data / "hunt" / "targets.csv").write_text("tic,sectors,tmag,n_sectors\n111,1,9.0,1\n")  # a later select
+    calls.clear()
+    hunt.run("t1", batch=1)
+    assert calls == [222, 333]
+
+
+def test_run_stops_before_downloading_when_disk_space_is_short(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    downloads, calls = [], []
+    monkeypatch.setattr(fetch, "download", lambda urls, *a, **k: downloads.append(urls))
+    monkeypatch.setattr(blindtest, "process_star", lambda *a, **k: calls.append(a))
+    monkeypatch.setattr(hunt.shutil, "disk_usage", lambda path: types.SimpleNamespace(free=1000))
+    with pytest.raises(OSError, match=r"GB needed .* GB free"):
+        hunt.run("s1")
+    assert not downloads and not calls
 
 
 def test_run_refuses_an_existing_run_that_is_not_a_hunt(tmp_data, monkeypatch):

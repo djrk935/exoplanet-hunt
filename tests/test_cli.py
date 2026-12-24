@@ -33,6 +33,8 @@ def test_review_writes_dossiers_for_keeps(monkeypatch, tmp_data):
     monkeypatch.setattr(_core, "build_info", lambda: {"debug": False})
     assert cli.main(["review", "r1"]) == 0
     assert built == [run] and written == ["a"]
+    assert cli.main(["review", "r1", "--dossiers-only"]) == 0
+    assert built == [run] and written == ["a", "a"]
 
 
 def test_blindtest_run_needs_set_or_tics(monkeypatch):
@@ -77,5 +79,10 @@ def test_hunt_select_and_run(monkeypatch, capsys):
     assert cli.main(["hunt", "select", "--min-sectors", "5", "--max-tmag", "11", "--limit", "7", "--seed", "3"]) == 0
     assert seen[-1][2] == dict(min_sectors=5, max_tmag=11.0, limit=7, seed=3)
     assert cli.main(["hunt", "run", "--run-id", "h"]) == 0
-    assert seen[-1] == ("run", (), dict(run_id="h"))
+    assert seen[-1] == ("run", (), dict(run_id="h", new=False))
     assert str(config.DATA_DIR / "runs" / "h") in capsys.readouterr().out
+    assert cli.main(["hunt", "run"]) == 0 and seen[-1] == ("run", (), dict(run_id=None, new=False))
+    assert cli.main(["hunt", "run", "--new"]) == 0 and seen[-1] == ("run", (), dict(run_id=None, new=True))
+    with pytest.raises(SystemExit) as e:
+        cli.main(["hunt", "run", "--new", "--run-id", "h"])
+    assert e.value.code == 2

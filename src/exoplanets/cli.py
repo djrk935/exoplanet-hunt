@@ -66,7 +66,9 @@ def _parser():
         "--sectors", required=True, type=_sectors_arg, metavar="SPEC")
     stars(sub.add_parser("fetch", help="download the light curves of stars"))
     stars(sub.add_parser("prepare", help="download and prepare stars"))
-    sub.add_parser("review", help="build the review pages and the dossiers of kept candidates").add_argument("run")
+    s = sub.add_parser("review", help="build the review pages and the dossiers of kept candidates")
+    s.add_argument("run")
+    s.add_argument("--dossiers-only", action="store_true", help="write the dossiers without rebuilding the pages")
     s = sub.add_parser("serve", help="serve the review pages and record decisions")
     s.add_argument("run")
     s.add_argument("--port", type=int, default=8765)
@@ -77,8 +79,11 @@ def _parser():
     s.add_argument("--max-tmag", type=float, default=13.0)
     s.add_argument("--limit", type=int, default=1000)
     s.add_argument("--seed", type=int, default=hunt.DEFAULT_SEED)
-    h.add_parser("run", help="download and process the targets in batches; re-run with the same id to resume"
-                 ).add_argument("--run-id")
+    s = h.add_parser("run", help="download and process the targets in batches; resumes the newest hunt run that still "
+                     "has stars to do (never run, or errored), else starts a new one")
+    g = s.add_mutually_exclusive_group()
+    g.add_argument("--run-id", help="resume, or start, the run with this id")
+    g.add_argument("--new", action="store_true", help="start a new run even when an unfinished one exists")
     bt = sub.add_parser("blindtest").add_subparsers(dest="bt", required=True)
     s = bt.add_parser("build", help="draw the calib and test sets")
     day(s)
@@ -130,7 +135,8 @@ def main(argv: list[str] | None = None) -> int:
             print(prepare.prepare_star(tic, [fetch.local_path(u) for u in us]))
     elif a.cmd == "review":
         run_dir = _run_dir(a.run)
-        print(review_build.build_review(run_dir))
+        if not a.dossiers_only:
+            print(review_build.build_review(run_dir))
         f = run_dir / "decisions.json"
         for cid, d in (json.loads(f.read_text()) if f.exists() else {}).items():
             if d.get("verdict") == "keep":
@@ -141,7 +147,7 @@ def main(argv: list[str] | None = None) -> int:
         r = hunt.select(min_sectors=a.min_sectors, max_tmag=a.max_tmag, limit=a.limit, seed=a.seed)
         print(f"{r['n_stars']} stars, {r['n_files']} files, about {r['gb']:.1f} GB to download")
     elif a.cmd == "hunt":
-        print(hunt.run(run_id=a.run_id))
+        print(hunt.run(run_id=a.run_id, new=a.new))
     elif a.bt == "build":
         blindtest.build_sample(a.day or blindtest.latest_day(), seed=a.seed)
     elif a.bt == "run":
