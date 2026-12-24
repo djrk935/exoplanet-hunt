@@ -3,6 +3,7 @@ import html
 import json
 import math
 import string
+import sys
 import urllib.parse
 from dataclasses import dataclass
 from pathlib import Path
@@ -127,6 +128,7 @@ class Item:
     stellar: dict | None
     catalog_day: str
     peers: list
+    error: str | None = None  # why the page could not be built (m1); a is None when the analysis failed
 
 
 HUNT_LABELS = ("NEW", "NEW-BUT-TCE-EXISTS")
@@ -135,7 +137,8 @@ HUNT_LABELS = ("NEW", "NEW-BUT-TCE-EXISTS")
 def load_run(run_dir, only=None, hunt=False):
     """The candidates of a run directory as Items, in candidates.jsonl order, or just the one with id `only` (analysed
     alone; ValueError when it is unknown), or with hunt=True only those labelled NEW or NEW-BUT-TCE-EXISTS whose
-    verdict is not fail; ValueError when run.json or a check or novelty line is missing."""
+    verdict is not fail; ValueError when run.json or a check or novelty line is missing. Each star is loaded once; a
+    candidate whose star or analysis raises gets the error in Item.error and the others still load."""
     run_dir = Path(run_dir)
     try:
         day = json.loads((run_dir / "run.json").read_text())["catalog_day"]
@@ -156,36 +159,55 @@ def load_run(run_dir, only=None, hunt=False):
     path = run_dir / "stellar.jsonl"
     rows = [json.loads(x) for x in path.read_text().splitlines()] if path.exists() else []
     stellar = {int(r["tic"]): r for r in rows}
-    stars = {}
-    items = []
+    stars, items = {}, []
     for c in cands:
-        star = stars.setdefault(c.tic, prepare.load_star(c.tic))
         label, matches = labs[c.id]
-        items.append(Item(c, star, analyse(star, c), res[c.id], checks.verdict(res[c.id]), label, matches,
-                          stellar.get(c.tic), day, []))
+        try:
+            if c.tic not in stars:
+                stars[c.tic] = prepare.load_star(c.tic)
+            a, error = analyse(stars[c.tic], c), None
+        except Exception as e:  # one candidate's failure must not stop the whole review (m1)
+            a, error = None, f"{type(e).__name__}: {e}"
+        items.append(Item(c, stars.get(c.tic), a, res[c.id], checks.verdict(res[c.id]), label, matches,
+                          stellar.get(c.tic), day, [], error))
     return items
 
 
-def order(items):
+def order(items, others=()):
     """Index order as (group label, Item): groups by their best member, members by (verdict rank, -snr). The label is
-    G1, G2, ... for groups of 2 or more, else empty; each Item gets its peers."""
+    G1, G2, ... for groups of 2 or more, else empty; each Item gets its peers. others are the run's candidates that
+    are not reviewed (a hunt's filtered ones): they still join groups and show as peers."""
     items = sorted(items, key=lambda i: (VERDICT_RANK[i.verdict], -i.cand.snr))
     by_id = {i.cand.id: i for i in items}
     out, n = [], 0
-    for g in groups([i.cand for i in items]):
+    for g in groups([i.cand for i in items] + list(others)):
+        if g[0] not in by_id:  # reviewed candidates come first, so this group has none
+            continue
         n += len(g) > 1
-        for cid in g:
+        for cid in (x for x in g if x in by_id):
             by_id[cid].peers = [p for p in g if p != cid]
             out.append((f"G{n}" if len(g) > 1 else "", by_id[cid]))
     return out
+
+
+def verdict_text(item):
+    n = sum(r.status == "skip" for r in item.results)
+    return f"{item.verdict}, {n} skipped" if n else item.verdict
+
+
+def novelty_text(item):
+    """The index's novelty cell: the label, and the known rows whose predicted transit an event overlaps (R62c)."""
+    names = [m.get("name") or "" for m in item.matches if m.get("overlaps")]
+    return item.label + ("; overlaps the predicted transit of " + ", ".join(names) if names else "")
 
 
 def identity(item):
     """(name, value) pairs of the star's identity."""
     s, m = item.stellar or {}, item.star.meta
     crowd = ", ".join(f"S{k}: {num(v, '.3f')}" for k, v in sorted(m.get("crowdsap", {}).items()))
-    return [("Sectors", ", ".join(map(str, m["sectors"])) or "none"),
-            ("Skipped sectors", ", ".join(map(str, m["skipped_sectors"])) or "none"),
+    why = m.get("skip_reasons", {})
+    skipped = ", ".join(f"{k} ({why[k]})" if k in why else str(k) for k in m["skipped_sectors"])
+    return [("Sectors", ", ".join(map(str, m["sectors"])) or "none"), ("Skipped sectors", skipped or "none"),
             ("CROWDSAP by sector", crowd or "n/a"), ("Tmag", num(s.get("tmag"), ".2f")),
             ("Teff (K)", num(s.get("teff"), ".0f")), ("R* (R_sun)", num(s.get("rad"), ".3f")),
             ("M* (M_sun)", num(s.get("mass"), ".3f")), ("rho* (solar)", num(s.get("rho"), ".3f"))]
@@ -234,6 +256,11 @@ def warnings(item):
     if gone:
         w.append("Missing stellar values: " + ", ".join(gone))
     w += [f"Check {r.name}: {r.note}" for r in item.results if r.note.startswith("error:")]
+    for m in item.matches:
+        if m.get("overlaps"):
+            ev = m["overlaps"]
+            w.append(f"Overlaps the predicted transit of {m.get('name')} ({m.get('label')}), "
+                     f"event{'s' if len(ev) > 1 else ''} " + ", ".join(str(i + 1) for i in ev))
     return w
 
 
@@ -265,15 +292,31 @@ def check_rows(results):
 CHECK_HEAD = ["Check", "Status", "Value", "Threshold", "Note"]
 
 
+def _harmonics(m):
+    ms = m if isinstance(m, list) else [m]  # rows written before the per-event multipliers hold one m
+    return ", ".join(dict.fromkeys(num(x, "g") for x in ms)) or "-"
+
+
+def _row_note(m):
+    notes = ["ephemeris too uncertain"] if m.get("too_uncertain") else []
+    if m.get("overlaps"):
+        notes.append("overlaps its predicted transit at event " + ", ".join(str(i + 1) for i in m["overlaps"]))
+    return "; ".join(notes)
+
+
 def novelty_rows(matches):
+    """One row per catalog row of the star: the events it matches with their multipliers m, and the offset from its
+    nearest predicted transit, the largest over the events, in hours and in its timing sigma."""
     return [[m.get("kind"), m.get("name") or m.get("source_file") or "", m.get("label"), m.get("disposition") or "",
              num(m.get("period_d"), ".5f"), num(m.get("epoch_bjd"), ".4f"), num(m.get("duration_h"), ".2f"),
-             num(m.get("depth_ppm"), ".0f"), num(m.get("m"), "g"), ", ".join(str(i + 1) for i in m.get("events", []))]
+             num(m.get("depth_ppm"), ".0f"), _harmonics(m.get("m")),
+             ", ".join(str(i + 1) for i in m.get("events", [])) or "-", num(m.get("offset_h"), "+.2f"),
+             num(m.get("offset_sigma"), "+.1f"), _row_note(m)]
             for m in matches]
 
 
 NOVELTY_HEAD = ["Kind", "Name", "Label", "Disposition", "Period (d)", "Epoch (BJD)", "Duration (h)", "Depth (ppm)",
-                "Harmonic m", "Events"]
+                "Harmonic m", "Events", "Offset (h)", "Offset (σ)", "Note"]
 
 
 def link(cid, text=None):
@@ -288,9 +331,27 @@ def index_period(c):
     return "-"
 
 
-def candidate_page(item):
+def decision_form(cid):
+    return (f'<form id="decision" data-cand-id="{esc(cid)}"><h2>Decision</h2>\n'
+            '<p><button type="button" data-verdict="keep">Keep</button>'
+            '<button type="button" data-verdict="reject">Reject</button>'
+            '<button type="button" data-verdict="unsure">Unsure</button></p>\n'
+            '<p><label for="note">Note</label><br><textarea id="note" maxlength="2000"></textarea></p>\n'
+            '<p id="status" role="status" aria-live="polite"></p></form>\n')
+
+
+def error_page(item):
+    return (f'<p><a href="index.html">Back to the index</a></p><h1>{esc(item.cand.id)}</h1>\n'
+            + decision_form(item.cand.id)
+            + f"<h2>Page error</h2><p>This page could not be built: {esc(item.error)}</p>\n"
+            + "<h2>Checks</h2>" + table(CHECK_HEAD, check_rows(item.results), row_head=True))
+
+
+def candidate_page(item, shown=None):
+    """The page of one candidate; a peer not in `shown` (when given) is not reviewed and gets no link."""
     c, a = item.cand, item.a
-    peers = Raw(", ".join(link(p) for p in item.peers) or "none")
+    peers = Raw(", ".join(link(p) if shown is None or p in shown else esc(f"{p} (not reviewed)")
+                          for p in item.peers) or "none")
     summary = [
         ("Kind", c.kind), ("TIC", c.tic), ("Period" if c.kind == "periodic" else "Period options", period_text(item)),
         ("Epoch (BJD_TDB)", epoch_text(item)),
@@ -298,20 +359,14 @@ def candidate_page(item):
         ("Depth, search (ppm)", f"{c.depth * 1e6:.0f}"),
         ("Duration, fit (h)", num(a["T"] * 24 if a["fit_ok"] else None, ".2f")),
         ("Duration, search (h)", f"{c.duration * 24:.2f}"), ("SNR", f"{c.snr:.1f}"), ("SDE", num(c.sde, ".1f")),
-        ("Checks verdict", item.verdict), ("Novelty label", item.label), ("Shares an event with", peers)]
+        ("Checks verdict", verdict_text(item)), ("Novelty label", item.label), ("Shares an event with", peers)]
     figs = "".join(
         f'<figure><img src="{esc(urllib.parse.quote(c.id))}/{n}.png" alt="{esc(c.id + ": " + cap)}">'
         f"<figcaption>{esc(cap)}</figcaption></figure>\n" for n, cap in FIGURES)
     nov = f"Catalog snapshot {item.catalog_day}" if item.matches else "No matching catalog rows"
     warn = warnings(item)
     wh = "<h2>Warnings</h2><ul>" + "".join(f"<li>{esc(x)}</li>" for x in warn) + "</ul>" if warn else ""
-    form = (f'<form id="decision" data-cand-id="{esc(c.id)}"><h2>Decision</h2>\n'
-            '<p><button type="button" data-verdict="keep">Keep</button>'
-            '<button type="button" data-verdict="reject">Reject</button>'
-            '<button type="button" data-verdict="unsure">Unsure</button></p>\n'
-            '<p><label for="note">Note</label><br><textarea id="note" maxlength="2000"></textarea></p>\n'
-            '<p id="status" role="status" aria-live="polite"></p></form>\n')
-    body = (f'<p><a href="index.html">Back to the index</a></p><h1>{esc(c.id)}</h1>\n' + form
+    body = (f'<p><a href="index.html">Back to the index</a></p><h1>{esc(c.id)}</h1>\n' + decision_form(c.id)
             + "<h2>Summary</h2>" + table(["Field", "Value"], summary, row_head=True)
             + "<h2>Identity</h2>" + table(["Field", "Value"], identity(item), row_head=True)
             + "<h2>Plots</h2>" + figs
@@ -324,25 +379,37 @@ def candidate_page(item):
 
 def build_review(run_dir):
     """Write run_dir/review/index.html, one page per candidate and its PNGs; returns the index path. A hunt run
-    (set_name "hunt" in run.json) reviews only its NEW candidates that do not fail."""
+    (set_name "hunt" in run.json) reviews only its NEW candidates that do not fail. A candidate whose page cannot be
+    built gets an error page, a mark in the index and a line on stderr; the others are still built."""
     run_dir = Path(run_dir)
     meta = json.loads((run_dir / "run.json").read_text()) if (run_dir / "run.json").exists() else {}
     items = load_run(run_dir, hunt=meta.get("set_name") == "hunt")
-    ordered = order(items)
+    shown = {it.cand.id for it in items}
+    ordered = order(items, [c for c in read_candidates(run_dir) if c.id not in shown])
     out = run_dir / "review"
     out.mkdir(exist_ok=True)
-    template = string.Template(Path(__file__).with_name("page.html").read_text())
+    template = string.Template(Path(__file__).with_name("page.html").read_text(encoding="utf-8"))
     day = items[0].catalog_day if items else ""
     for _, it in ordered:
-        plots.draw_all(it.star, it.cand, it.a, it.results, out / it.cand.id)
-        (out / f"{it.cand.id}.html").write_text(template.substitute(title=esc(it.cand.id), body=candidate_page(it)))
-    rows = [[gid, link(it.cand.id), it.cand.tic, it.cand.kind, index_period(it.cand), f"{it.cand.depth * 1e6:.0f}",
-             f"{it.cand.duration * 24:.2f}", f"{it.cand.snr:.1f}", it.verdict, it.label,
+        if it.error is None:
+            try:
+                plots.draw_all(it.star, it.cand, it.a, it.results, out / it.cand.id)
+                body = candidate_page(it, shown)
+            except Exception as e:  # one candidate's failure must not stop the whole review (m1)
+                it.error = f"{type(e).__name__}: {e}"
+        if it.error is not None:
+            print(f"{it.cand.id}: page not built, {it.error}", file=sys.stderr)
+            body = error_page(it)
+        (out / f"{it.cand.id}.html").write_text(template.substitute(title=esc(it.cand.id), body=body),
+                                                encoding="utf-8")
+    rows = [[gid, Raw(link(it.cand.id) + (" (page error)" if it.error else "")), it.cand.tic, it.cand.kind,
+             index_period(it.cand), f"{it.cand.depth * 1e6:.0f}", f"{it.cand.duration * 24:.2f}",
+             f"{it.cand.snr:.1f}", verdict_text(it), novelty_text(it),
              Raw(f'<span data-decision-for="{esc(it.cand.id)}">n/a</span>')] for gid, it in ordered]
     head = ["Group", "Candidate", "TIC", "Kind", "Period (d)", "Depth (ppm)", "Duration (h)", "SNR", "Checks",
             "Novelty", "Decision"]
     body = (f"<h1>Review: {esc(run_dir.name)}</h1>\n<p>Catalog snapshot {esc(day)}. "
             f"{len(items)} candidates.</p>\n" + table(head, rows))
     path = out / "index.html"
-    path.write_text(template.substitute(title=esc(f"Review: {run_dir.name}"), body=body))
+    path.write_text(template.substitute(title=esc(f"Review: {run_dir.name}"), body=body), encoding="utf-8")
     return path

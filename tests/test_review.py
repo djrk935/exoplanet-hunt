@@ -11,13 +11,13 @@ import numpy as np
 import pytest
 
 from exoplanets import config, prepare
-from exoplanets.checks import CheckResult, NAMES, write_checks
+from exoplanets.checks import CheckResult, NAMES, read_checks, write_checks
 from exoplanets.fit import fit_mid_time, fit_transit, transit_model
-from exoplanets.novelty import write_labels
+from exoplanets.novelty import read_labels, write_labels
 from exoplanets.review.build import build_review, ephemeris, groups
 from exoplanets.review.dossier import write_dossier
 from exoplanets.review.server import make_server
-from exoplanets.search import Candidate, Event, write_candidates
+from exoplanets.search import Candidate, Event, read_candidates, write_candidates
 from synth import box, make_time, noisy_flux, write_sector_fits
 
 TIC = 4242
@@ -219,3 +219,108 @@ def test_dossier_analyses_only_its_candidate(tmp_run, monkeypatch):
     assert seen == []
     write_dossier(tmp_run, f"{TIC}-mono")
     assert seen == [f"{TIC}-mono"]
+
+
+def relabel(run, mono_rows):
+    write_labels(run, {f"{TIC}-periodic": read_labels(run)[f"{TIC}-periodic"], f"{TIC}-duo": ("NEW", []),
+                       f"{TIC}-mono": ("NEW", mono_rows)})
+
+
+ROW = dict(tic=TIC, source="toi", period_d=1.5, epoch_bjd=2458000.2, duration_h=2.0, depth_ppm=900.0, kind="known",
+           m=[], events=[], offset_sigma=None, too_uncertain=False, overlaps=[])
+
+
+def test_novelty_lists_every_row_with_offsets_and_warns_on_overlaps(tmp_run):
+    rows = [ROW | dict(name="TOI-9.01", disposition="KP", label="KNOWN-PLANET", offset_h=-1.25, offset_sigma=-40.0,
+                       overlaps=[0]),
+            ROW | dict(name="TOI-10.01", disposition="PC", label="KNOWN-CANDIDATE", offset_h=30.0, offset_sigma=2.0,
+                       too_uncertain=True),
+            ROW | dict(name="TOI-11.01", disposition="PC", label="KNOWN-CANDIDATE", offset_h=0.1, m=[1, 0.5],
+                       events=[0])]
+    relabel(tmp_run, rows)
+    index = build_review(tmp_run).read_text(encoding="utf-8")
+    assert "NEW; overlaps the predicted transit of TOI-9.01" in index
+    page = (tmp_run / "review" / f"{TIC}-mono.html").read_text(encoding="utf-8")
+    report = write_dossier(tmp_run, f"{TIC}-mono").read_text(encoding="utf-8")
+    for text in (page, report):
+        assert "Offset (h)" in text and "-1.25" in text and "-40.0" in text and "+30.00" in text
+        assert "ephemeris too uncertain" in text and "1, 0.5" in text
+        assert "Overlaps the predicted transit of TOI-9.01 (KNOWN-PLANET), event 1" in text
+    periodic = (tmp_run / "review" / f"{TIC}-periodic.html").read_text(encoding="utf-8")
+    assert "<td>1</td><td>1, 2</td><td>n/a</td>" in periodic  # a row written before the offsets: one m, no offset
+
+
+def test_one_failing_candidate_does_not_stop_the_review(tmp_run, monkeypatch, capsys):
+    from exoplanets.review import build, plots
+    real_analyse, real_draw = build.analyse, plots.draw_all
+
+    def analyse(star, cand):
+        if cand.kind == "duo":
+            raise FloatingPointError("broken duo")
+        return real_analyse(star, cand)
+
+    def draw_all(star, cand, *a, **k):
+        if cand.kind == "mono":
+            raise RuntimeError("broken plot")
+        return real_draw(star, cand, *a, **k)
+
+    monkeypatch.setattr(build, "analyse", analyse)
+    monkeypatch.setattr(plots, "draw_all", draw_all)
+    index = build_review(tmp_run).read_text(encoding="utf-8")
+    assert f"{TIC}-duo.html\">{TIC}-duo</a> (page error)" in index and f"{TIC}-mono</a> (page error)" in index
+    assert f"{TIC}-periodic</a> (page error)" not in index
+    duo = (tmp_run / "review" / f"{TIC}-duo.html").read_text(encoding="utf-8")
+    assert "FloatingPointError: broken duo" in duo and 'id="decision"' in duo
+    assert "RuntimeError: broken plot" in (tmp_run / "review" / f"{TIC}-mono.html").read_text(encoding="utf-8")
+    assert "broken duo" in capsys.readouterr().err
+    with pytest.raises(ValueError, match="broken duo"):
+        write_dossier(tmp_run, f"{TIC}-duo")
+
+
+def test_review_loads_each_star_once(tmp_run, monkeypatch):
+    from exoplanets.review import build
+    calls, real = [], prepare.load_star
+    monkeypatch.setattr(build.prepare, "load_star", lambda tic: calls.append(tic) or real(tic))
+    assert len(build.load_run(tmp_run)) == 3 and calls == [TIC]
+
+
+def test_skipped_checks_and_sectors_are_shown(tmp_run):
+    from dataclasses import replace
+    from exoplanets.review import build
+    res = read_checks(tmp_run)
+    res[f"{TIC}-mono"] = [replace(r, status="skip") if r.name in ("size", "density") else r
+                          for r in res[f"{TIC}-mono"]]
+    write_checks(tmp_run, res)
+    index = build_review(tmp_run).read_text(encoding="utf-8")
+    assert "<td>pass, 2 skipped</td>" in index
+    assert "pass, 2 skipped" in (tmp_run / "review" / f"{TIC}-mono.html").read_text(encoding="utf-8")
+    assert "| Checks verdict | pass, 2 skipped |" in write_dossier(tmp_run, f"{TIC}-mono").read_text(encoding="utf-8")
+    item = build.load_run(tmp_run, only=f"{TIC}-mono")[0]
+    item.star.meta.update(skipped_sectors=[50, 52], skip_reasons={50: "median good PDCSAP <= 0"})
+    assert ("Skipped sectors", "50 (median good PDCSAP <= 0), 52") in build.identity(item)
+
+
+def test_hunt_review_shows_peers_that_are_not_reviewed(tmp_run):
+    from dataclasses import replace
+    cands = read_candidates(tmp_run)
+    extra = replace(cands[2], id=f"{TIC}-mono-2", events=[ev(1002.15)], t0=1002.15)  # shares the duo's first event
+    write_candidates(tmp_run, cands + [extra])
+    res = read_checks(tmp_run)
+    write_checks(tmp_run, res | {extra.id: results()})
+    write_labels(tmp_run, read_labels(tmp_run) | {extra.id: ("KNOWN-PLANET", [])})
+    (tmp_run / "run.json").write_text(json.dumps({"catalog_day": "2026-12-22", "set_name": "hunt"}))
+    build_review(tmp_run)
+    page = (tmp_run / "review" / f"{TIC}-duo.html").read_text(encoding="utf-8")
+    assert f"{TIC}-mono-2 (not reviewed)" in page and f'href="{TIC}-mono-2.html"' not in page
+
+
+def test_dossier_tables_escape_html():
+    from exoplanets.review.dossier import md_table
+    assert md_table(["a"], [["<b>x</b> | y"]]).splitlines()[-1] == "| &lt;b&gt;x&lt;/b&gt; \\| y |"
+
+
+def test_corrupt_decisions_file_gets_a_json_error_and_is_kept(server, tmp_run):
+    (tmp_run / "decisions.json").write_text("{not json")
+    status, body = post(server, dict(id=f"{TIC}-mono", verdict="keep"))
+    assert status == 500 and "decisions.json" in json.loads(body)["error"]
+    assert (tmp_run / "decisions.json").read_text() == "{not json"
