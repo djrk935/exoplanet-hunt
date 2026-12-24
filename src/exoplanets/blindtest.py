@@ -347,7 +347,8 @@ def _density(stellar) -> float:
 
 def draw_injection(star, stellar, rng) -> dict:
     """One injection: P log-uniform 20-1000 d, b in [0, 0.9], target expected SNR 5-40, t0 with at least one
-    covered transit. RuntimeError after 100 attempts."""
+    covered transit. An attempt whose orbit lies inside the star (a/R <= 1) is discarded.
+    RuntimeError after 100 attempts."""
     rho = _density(stellar)
     t_first = star.time[star.good][0]
     for _ in range(100):
@@ -355,6 +356,8 @@ def draw_injection(star, stellar, rng) -> dict:
         b = rng.uniform(0, 0.9)
         snr = rng.uniform(5, 40)
         aR = 215.03 * rho ** (1 / 3) * (P / 365.25) ** (2 / 3)
+        if aR <= 1:
+            continue
         T14 = (P / math.pi) * math.asin(min(1.0, math.sqrt(1 - b * b) / math.sqrt(aR * aR - b * b)))
         for _ in range(100):
             t0 = t_first + rng.uniform(0, P)

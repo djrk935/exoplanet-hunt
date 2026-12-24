@@ -1,5 +1,6 @@
 """Blind-test harness: sample, blind run, matching rules and score (Task 12A rulings). No network."""
 import json
+import math
 from types import SimpleNamespace
 
 import numpy as np
@@ -407,6 +408,22 @@ def test_draw_injection_recipe(tmp_data):
         assert set(d) == {"t0", "period", "k", "b", "T14", "depth", "n_transits", "snr_target", "expected_snr"}
 
 
+def test_draw_injection_skips_orbits_inside_the_star(tmp_data, monkeypatch):
+    path = write_sector_fits(config.DATA_DIR / "raw" / "s.fits", 1, make_time(1000.0, days=27),
+                             noisy_flux(make_time(1000.0, days=27)), pdcsap_err=np.full(make_time(1000.0, days=27).size, 1.5))
+    prepare.prepare_star(5, [path])
+    star = prepare.load_star(5)
+    stellar = {"rho": NAN, "mass": 1.0, "rad": 60.0}
+    # a 27-day star cannot measure the SNR of multi-day transits, so only the orbit geometry is exercised
+    monkeypatch.setattr(blindtest, "true_times", lambda star, t0, P, T14: np.array([t0]))
+    monkeypatch.setattr(blindtest, "expected_snr", lambda *a: 10.0)
+    rng = np.random.default_rng(1)
+    for _ in range(50):
+        d = blindtest.draw_injection(star, stellar, rng)
+        assert d["T14"] < d["period"] / 2
+        assert 215.03 * (1 / 60**3) ** (1 / 3) * (d["period"] / 365.25) ** (2 / 3) > 1
+
+
 def test_inject_run_writes_outputs(tmp_data, monkeypatch):
     setup_run(tmp_data, monkeypatch, {111: lambda t: noisy_flux(t, seed=5)})
     run_dir = blindtest.inject_run(n=2, seed=7, run_id="inj1")
@@ -422,6 +439,29 @@ def test_inject_run_writes_outputs(tmp_data, monkeypatch):
     assert (run_dir / "inj" / "inj0001" / "checks.jsonl").exists()
     with pytest.raises(FileExistsError):
         blindtest.inject_run(n=2, seed=7, run_id="inj1")
+
+
+def test_inject_run_recovers_a_deep_transit(monkeypatch, tmp_data):
+    setup_run(tmp_data, monkeypatch, {111: lambda t: noisy_flux(t, seed=5)})
+    P, k, b = 5.0, 0.1, 0.2
+    aR = 215.03 * (P / 365.25) ** (2 / 3)
+    T14 = (P / math.pi) * math.asin(min(1.0, math.sqrt(1 - b * b) / math.sqrt(aR * aR - b * b)))
+    t0 = 1001.0
+
+    def fixed(star, stellar, rng):
+        times = blindtest.true_times(star, t0, P, T14)
+        depth = 1 - fit.transit_model([t0], k, b, t0, T14, P)[0]
+        snr = blindtest.expected_snr(star, depth, T14, times)
+        return dict(t0=t0, period=P, k=k, b=b, T14=T14, depth=depth, n_transits=len(times), snr_target=snr,
+                    expected_snr=snr)
+
+    monkeypatch.setattr(blindtest, "draw_injection", fixed)
+    run_dir = blindtest.inject_run(n=1, seed=7, run_id="inj-deep")
+    row = pd.read_csv(run_dir / "injections.csv", keep_default_na=False).iloc[0]
+    assert row.found and row.recovered
+    assert any(not m.endswith(":fail") for m in row.matched.split(";"))
+    assert int(row.n_false_alarms) >= 0
+    assert "found 1.000, recovered 1.000" in (run_dir / "report.md").read_text()
 
 
 class Panic(BaseException):
