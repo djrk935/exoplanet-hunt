@@ -37,7 +37,7 @@ class Star:
     flux / flux_err: PDCSAP and its error divided by the per-sector median of good PDCSAP.
     sap, sap_bkg, mom_centr1, mom_centr2 are stored raw (un-normalised) for the vetting checks.
     flat[w] / flat_err[w]: biweight-detrended flux and error for window w, NaN where not good.
-    meta: sectors, skipped_sectors (lists), crowdsap, flfrcsap (dicts keyed by sector).
+    meta: sectors, skipped_sectors (lists), skip_reasons, crowdsap, flfrcsap (dicts keyed by sector).
     """
     tic: int
     time: np.ndarray
@@ -68,19 +68,24 @@ def read_sector(path: Path) -> SectorData:
 
 
 def _good(s: SectorData) -> np.ndarray:
-    return np.isfinite(s.time) & np.isfinite(s.pdcsap) & ((s.quality & config.SEARCH_MASK) == 0)
+    return (np.isfinite(s.time) & np.isfinite(s.pdcsap) & np.isfinite(s.pdcsap_err) & (s.pdcsap_err > 0)
+            & ((s.quality & config.SEARCH_MASK) == 0))
 
 
 def build_star(tic: int, sectors: list[SectorData]) -> Star:
-    kept, skipped = [], []
+    kept, skipped = [], {}
     for s in sectors:
-        (kept if _good(s).any() else skipped).append(s)
+        g = _good(s)
+        med = np.median(s.pdcsap[g]) if g.any() else np.nan
+        if med > 0:
+            kept.append((s, med))
+        else:  # a negative median would turn every dip into a bump (C3)
+            skipped[s.sector] = "median good PDCSAP <= 0" if g.any() else "no good cadence"
     if not kept:
-        raise ValueError(f"TIC {tic}: no sector has a good cadence")
+        raise ValueError(f"TIC {tic}: no usable sector (" + "; ".join(f"S{k}: {v}" for k, v in skipped.items()) + ")")
 
     parts = {k: [] for k in ("time", "flux", "flux_err", "sector", "quality", *_RAW[2:])}
-    for s in kept:
-        med = np.median(s.pdcsap[_good(s)])
+    for s, med in kept:
         parts["time"].append(s.time)
         parts["flux"].append(s.pdcsap / med)
         parts["flux_err"].append(s.pdcsap_err / med)
@@ -97,8 +102,9 @@ def build_star(tic: int, sectors: list[SectorData]) -> Star:
     order = order[np.concatenate(([True], np.diff(t) > 0))]
     cat = {k: v[order] for k, v in cat.items()}
 
-    # good here equals the per-sector rule: finite time, finite PDCSAP, SEARCH_MASK clear
-    good = np.isfinite(cat["flux"]) & ((cat["quality"] & config.SEARCH_MASK) == 0)
+    # good here equals the per-sector rule: finite time, finite PDCSAP, finite positive error, SEARCH_MASK clear
+    good = (np.isfinite(cat["flux"]) & np.isfinite(cat["flux_err"]) & (cat["flux_err"] > 0)
+            & ((cat["quality"] & config.SEARCH_MASK) == 0))
     flat, flat_err = {}, {}
     for w in config.WINDOWS_D:
         _, trend = wotan.flatten(cat["time"][good], cat["flux"][good], method="biweight", window_length=w,
@@ -108,8 +114,8 @@ def build_star(tic: int, sectors: list[SectorData]) -> Star:
         f[good] = cat["flux"][good] / trend
         e[good] = cat["flux_err"][good] / trend
         flat[w], flat_err[w] = f, e
-    meta = dict(sectors=[s.sector for s in kept], skipped_sectors=[s.sector for s in skipped],
-                crowdsap={s.sector: s.crowdsap for s in kept}, flfrcsap={s.sector: s.flfrcsap for s in kept})
+    meta = dict(sectors=[s.sector for s, _ in kept], skipped_sectors=list(skipped), skip_reasons=skipped,
+                crowdsap={s.sector: s.crowdsap for s, _ in kept}, flfrcsap={s.sector: s.flfrcsap for s, _ in kept})
     return Star(tic=tic, good=good, flat=flat, flat_err=flat_err, meta=meta, **cat)
 
 
@@ -136,7 +142,8 @@ def load_star(tic: int) -> Star:
     with np.load(config.DATA_DIR / "derived" / "lc" / f"{tic}.npz") as z:
         a = {k: z[k] for k in z.files}
     meta = json.loads(str(a["meta"]))
-    for k in ("crowdsap", "flfrcsap"):
+    meta.setdefault("skip_reasons", {})  # stars prepared before the reasons were kept
+    for k in ("crowdsap", "flfrcsap", "skip_reasons"):
         meta[k] = {int(s): v for s, v in meta[k].items()}
     f64 = lambda k: a[k].astype(np.float64)
     return Star(

@@ -1,3 +1,5 @@
+import json
+
 import numpy as np
 import pytest
 import wotan
@@ -77,8 +79,43 @@ def test_all_nan_sector_skipped(tmp_data):
 def test_every_sector_skipped_raises(tmp_path):
     t = make_time(1400.0)
     p = write_sector_fits(tmp_path / "a.fits", 3, t, np.full(t.size, np.nan))
-    with pytest.raises(ValueError):
+    with pytest.raises(ValueError, match="S3: no good cadence"):
         build_star(1, [read_sector(p)])
+
+
+def test_negative_flux_sector_skipped_with_reason(tmp_data):
+    # C3: dividing by a negative median would turn every dip into a bump; the sector is skipped and the reason kept
+    p1, _ = sector_file(tmp_data / "raw", 1, 1400.0)
+    t = make_time(1430.0)
+    p2 = write_sector_fits(tmp_data / "raw" / "s2.fits", 2, t, -noisy_flux(t, seed=2))
+    t3 = make_time(1460.0)
+    p3 = write_sector_fits(tmp_data / "raw" / "s3.fits", 3, t3, np.full(t3.size, np.nan))
+    prepare_star(7, [p1, p2, p3])
+    star = load_star(7)
+    assert star.meta["sectors"] == [1] and star.meta["skipped_sectors"] == [2, 3]
+    assert star.meta["skip_reasons"] == {2: "median good PDCSAP <= 0", 3: "no good cadence"}
+    assert set(np.unique(star.sector)) == {1}
+
+
+def test_star_prepared_before_skip_reasons_loads(tmp_data):
+    p1, _ = sector_file(tmp_data / "raw", 1, 1400.0)
+    out = prepare_star(7, [p1])
+    with np.load(out) as z:
+        a = {k: z[k] for k in z.files}
+    meta = json.loads(str(a.pop("meta")))
+    del meta["skip_reasons"]
+    with open(out, "wb") as f:
+        np.savez_compressed(f, meta=json.dumps(meta), **a)
+    assert load_star(7).meta["skip_reasons"] == {}
+
+
+def test_bad_flux_error_is_not_good(tmp_path):
+    t = make_time(1400.0)
+    err = np.full(t.size, 1.5)
+    err[10:20], err[20:30], err[30:40] = 0.0, -1.0, np.nan
+    star = build_star(1, [read_sector(write_sector_fits(tmp_path / "a.fits", 1, t, noisy_flux(t), pdcsap_err=err))])
+    assert not star.good[10:40].any() and star.good[40:100].all()
+    assert np.isnan(star.flat[1.0][10:40]).all()
 
 
 def test_roundtrip_dtypes_and_meta(tmp_data):
@@ -117,8 +154,6 @@ def test_long_transit_survives_widest_window(tmp_path):
     f = star.flat[3.5]
     mask = np.isin(star.time, t[in_tr]) & star.good
     assert mask.sum() > 700
-    retained = (1 - np.nanmedian(f[mask])) / depth
-    print(f"depth retention at w=3.5: {retained:.3f}")
     assert 1 - np.nanmedian(f[mask]) > 0.8 * depth
 
 
