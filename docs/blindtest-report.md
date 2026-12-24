@@ -185,7 +185,7 @@ Not counted in the rate: 3 FP TOIs also passed (TOI-133.01, TOI-5962.01, TOI-792
 | FA per null star | 1/50: 0.001-0.106 | 1/50: 0.001-0.106 |
 | FA per inverted copy | 7/192: 0.015-0.074 | 12/192: 0.033-0.107 |
 
-The recovery goal of 0.90 lies inside the test interval, and 0.05 lies inside the inverted-copy interval. The data do not rule out meeting either goal. They also do not show that the goals are met: the point estimates miss. 39/41 against 38/47 has a Fisher exact p-value of 0.056. The FA rejection rate rests on 6 TOIs: one more pass would have changed it from 0.667 to 0.833.
+The recovery goal of 0.90 lies inside the test interval, and 0.05 lies inside the inverted-copy interval. The data do not rule out meeting either goal. They also do not show that the goals are met: the point estimates miss. 39/41 against 38/47 has a Fisher exact p-value of 0.056. The FA rejection rate rests on 6 TOIs: one more rejected FA TOI would have made it 5/6 = 0.833, and one more pass would have made it 3/6 = 0.500 (now 4/6 = 0.667).
 
 **What the real planets test.** Of the 47 test planets at SNR >= 15, 40 have P < 20 d (33 recovered) and 7 have P >= 20 d or no period (5 recovered). The project's aim is single and double transits, which the injections cover (88% single-transit). Across all injections, recovery at SNR >= 15 was 0.615 (0.707 planet-sized), far below the 0.90 target set for the real planets. The real-planet figure should not be read as the rate for the hunt's target population.
 
