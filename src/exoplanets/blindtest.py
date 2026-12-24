@@ -13,9 +13,9 @@ from pathlib import Path
 import numpy as np
 import pandas as pd
 
-from . import _core, catalogs, checks, config, fetch, novelty, prepare, search
+from . import _core, catalogs, checks, config, fetch, fit, novelty, prepare, search
 from .manifest import star_table
-from .timeconv import bjd_to_btjd, has_period
+from .timeconv import bjd_to_btjd, btjd_to_bjd, has_period
 
 POOL_FACTOR = 40  # null candidates drawn per wanted null star, before Tmag matching
 EXCLUDED = frozenset({150428135})  # TOI-700 is kept out of both sets
@@ -143,7 +143,7 @@ def _stage(times, name):
     start = time.perf_counter()
     try:
         yield
-    except Exception as e:
+    except BaseException as e:
         e.stage = name
         raise
     finally:
@@ -158,12 +158,11 @@ def _json_row(row):
     return {k: None if isinstance(v, float) and not math.isfinite(v) else v for k, v in row.items()}
 
 
-def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors=None) -> Path:
-    """Run every stage on targets (columns tic, sectors as lists of ints) into DATA_DIR/runs/run_id.
-    A star that raises is recorded in errors.jsonl and skipped. max_sectors only labels run.json."""
-    run_dir = config.DATA_DIR / "runs" / run_id
-    if run_dir.exists():
-        raise FileExistsError(run_dir)
+def star_urls(targets) -> dict[int, list[str]]:
+    """{tic: S3 URLs of its sectors}, from the manifest."""
+    dup = sorted({int(t) for t in targets.tic if list(targets.tic).count(t) > 1})
+    if dup:
+        raise ValueError(f"duplicate TICs in targets: {dup}")
     files = pd.read_parquet(config.DATA_DIR / "manifest" / "files.parquet")
     name = {(int(t), int(s)): f for t, s, f in zip(files.tic, files.sector, files.filename)}
     urls = {}
@@ -172,6 +171,16 @@ def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors
         if missing:
             raise ValueError(f"TIC {tic}: sectors {missing} are not in the manifest")
         urls[int(tic)] = [fetch.s3_url(int(tic), int(s), name[(int(tic), int(s))]) for s in secs]
+    return urls
+
+
+def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors=None) -> Path:
+    """Run every stage on targets (columns tic, sectors as lists of ints) into DATA_DIR/runs/run_id.
+    A star that raises is recorded in errors.jsonl and skipped. max_sectors only labels run.json."""
+    run_dir = config.DATA_DIR / "runs" / run_id
+    if run_dir.exists():
+        raise FileExistsError(run_dir)
+    urls = star_urls(targets)
     fetch.download([u for us in urls.values() for u in us])
     known, tces = catalogs.load_known(day), catalogs.fetch_tces(day)
     tics = list(urls)
@@ -196,7 +205,9 @@ def run_targets(targets, run_id, day, invert=True, set_name="adhoc", max_sectors
                     inv = _flip(star)
                     inv_found = search.search_star(inv)
                     inv_chk = _checks_for(inv, inv_found, stellar)
-        except Exception as e:
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:  # a Rust panic derives from BaseException
             errors.append({"tic": tic, "stage": getattr(e, "stage", "unknown"), "error": f"{type(e).__name__}: {e}"})
             print(f"TIC {tic}: {errors[-1]['stage']} failed, {errors[-1]['error']}")
             continue
@@ -237,13 +248,17 @@ def run(set_name, run_id, invert=True) -> Path:
     return run_targets(t, run_id, sample["day"], invert, set_name, sample["max_sectors"])
 
 
+def latest_day() -> str:
+    """The newest catalog snapshot directory name."""
+    days = sorted(p.name for p in (config.DATA_DIR / "catalogs").glob("*") if p.is_dir())
+    if not days:
+        raise FileNotFoundError(f"no catalog snapshot under {config.DATA_DIR / 'catalogs'}")
+    return days[-1]
+
+
 def run_tics(tics, run_id=None, day=None, invert=True, max_sectors=6) -> Path:
     """Ad-hoc run on the given TICs, with sectors from the manifest."""
-    if day is None:
-        days = sorted(p.name for p in (config.DATA_DIR / "catalogs").glob("*") if p.is_dir())
-        if not days:
-            raise FileNotFoundError(f"no catalog snapshot under {config.DATA_DIR / 'catalogs'}")
-        day = days[-1]
+    day = day or latest_day()
     run_id = run_id or f"adhoc-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
     table = star_table(pd.read_parquet(config.DATA_DIR / "manifest" / "files.parquet"))
     sectors = dict(zip(table.tic.astype(int), table.sectors))
@@ -302,6 +317,147 @@ def expected_snr(star, depth, T14, times) -> float:
     w = next((w for w in config.WINDOWS_D if T14 <= w / 3), config.WINDOWS_D[-1])
     sig = [s for s in (search.local_sigma(star, w, t, T14) for t in times) if math.isfinite(s)]
     return depth / float(np.median(sig)) * math.sqrt(len(times)) if sig else math.nan
+
+
+# ---------------------------------------------------------------- injections
+
+INJ_COLS = ["inj_id", "tic", "period_d", "t0_btjd", "k", "b", "T14_d", "depth", "n_transits", "snr_target",
+            "expected_snr", "found", "recovered", "matched", "n_false_alarms", "seconds"]
+
+
+def inject(sectors, params) -> list:
+    """Copies of the raw sectors with the transit model multiplied into pdcsap and sap."""
+    out = []
+    for s in sectors:
+        m = fit.transit_model(s.time, params["k"], params["b"], params["t0"], params["T14"], params["period"])
+        out.append(replace(s, pdcsap=s.pdcsap * m, sap=s.sap * m))
+    return out
+
+
+def _density(stellar) -> float:
+    """Solar-unit stellar density: rho, else mass / rad**3, else 1."""
+    ok = lambda x: x is not None and math.isfinite(x) and x > 0
+    s = stellar or {}
+    if ok(s.get("rho")):
+        return float(s["rho"])
+    if ok(s.get("mass")) and ok(s.get("rad")):
+        return float(s["mass"]) / float(s["rad"]) ** 3
+    return 1.0
+
+
+def draw_injection(star, stellar, rng) -> dict:
+    """One injection: P log-uniform 20-1000 d, b in [0, 0.9], target expected SNR 5-40, t0 with at least one
+    covered transit. RuntimeError after 100 attempts."""
+    rho = _density(stellar)
+    t_first = star.time[star.good][0]
+    for _ in range(100):
+        P = math.exp(rng.uniform(math.log(20), math.log(1000)))
+        b = rng.uniform(0, 0.9)
+        snr = rng.uniform(5, 40)
+        aR = 215.03 * rho ** (1 / 3) * (P / 365.25) ** (2 / 3)
+        T14 = (P / math.pi) * math.asin(min(1.0, math.sqrt(1 - b * b) / math.sqrt(aR * aR - b * b)))
+        for _ in range(100):
+            t0 = t_first + rng.uniform(0, P)
+            times = true_times(star, t0, P, T14)
+            unit = expected_snr(star, 1.0, T14, times)
+            if len(times) and math.isfinite(unit):
+                break
+        else:
+            continue
+        k = math.sqrt(snr / unit)
+        depth = 1 - fit.transit_model([t0], k, b, t0, T14, P)[0]
+        return dict(t0=t0, period=P, k=k, b=b, T14=T14, depth=depth, n_transits=len(times), snr_target=snr,
+                    expected_snr=expected_snr(star, depth, T14, times))
+    raise RuntimeError("no injection with a covered transit in 100 attempts")
+
+
+def _injection_report(run_id, rows, errors) -> str:
+    fmt = lambda x: "n/a" if x is None else f"{x:.3f}"
+    lines = ["# Injection report: " + run_id, "", "## Recovery by expected SNR", "",
+             "| SNR | injections | found | recovered |", "|---|---|---|---|"]
+    for lo, hi in SNR_BINS:
+        inb = [r for r in rows if lo <= r["expected_snr"] < hi]
+        lines.append(f"| {f'{lo}+' if hi == math.inf else f'{lo}-{hi}'} | {len(inb)} | "
+                     f"{fmt(_rate(sum(r['found'] for r in inb), len(inb)))} | "
+                     f"{fmt(_rate(sum(r['recovered'] for r in inb), len(inb)))} |")
+    n = len(rows)
+    lines += ["", f"Overall over {n} injections: found {fmt(_rate(sum(r['found'] for r in rows), n))}, "
+              f"recovered {fmt(_rate(sum(r['recovered'] for r in rows), n))}.", "",
+              f"False alarms per injected star: {fmt(_rate(sum(r['n_false_alarms'] for r in rows), n))} "
+              "(candidates that do not match the injection, verdict not fail).", "", "## Errors", ""]
+    lines += [f"- TIC {e['tic']} {e['inj_id']} ({e['stage']}): {e['error']}" for e in errors] or ["none"]
+    return "\n".join(lines) + "\n"
+
+
+def inject_run(n=200, seed=20261223, run_id=None) -> Path:
+    """Inject n transits into the calibration null stars, run search and checks on each, write the recovery."""
+    run_id = run_id or f"inject-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
+    run_dir = config.DATA_DIR / "runs" / run_id
+    if run_dir.exists():
+        raise FileExistsError(run_dir)
+    root = config.DATA_DIR / "blindtest"
+    labels = pd.read_csv(root / "labels" / "calib.csv", keep_default_na=False, na_values=[""])
+    nulls = sorted(int(t) for t in labels.tic[labels.category == "null"])
+    targets = pd.read_csv(root / "calib" / "targets.csv", dtype={"sectors": str})
+    targets = targets[targets.tic.isin(nulls)]
+    targets["sectors"] = targets.sectors.map(lambda x: [int(v) for v in x.split()])
+    urls = star_urls(targets)
+    fetch.download([u for us in urls.values() for u in us])
+    rows = {int(r["tic"]): r for r in catalogs.fetch_tic_params(nulls).to_dict("records")}
+    rng = np.random.default_rng(seed)
+    order = [int(t) for t in rng.permutation(nulls)]
+    out, errors, i = [], [], 0
+    for j, tic in enumerate(order):
+        count = n // len(order) + (j < n % len(order))
+        try:
+            raw = [prepare.read_sector(fetch.local_path(u)) for u in urls[tic]]
+            base = prepare.build_star(tic, raw)
+        except (KeyboardInterrupt, SystemExit):
+            raise
+        except BaseException as e:
+            errors.append({"tic": tic, "inj_id": f"inj{i:04d}", "stage": "prepare", "error": f"{type(e).__name__}: {e}"})
+            print(f"TIC {tic}: prepare failed, {errors[-1]['error']}")
+            i += count
+            continue
+        for _ in range(count):
+            inj_id, times, stellar = f"inj{i:04d}", {}, rows.get(tic)
+            i += 1
+            try:
+                with _stage(times, "inject"):
+                    p = draw_injection(base, stellar, rng)
+                    star = prepare.build_star(tic, inject(raw, p))
+                with _stage(times, "search"):
+                    cands = search.search_star(star)
+                with _stage(times, "checks"):
+                    chk = _checks_for(star, cands, stellar)
+            except (KeyboardInterrupt, SystemExit):
+                raise
+            except BaseException as e:
+                errors.append({"tic": tic, "inj_id": inj_id, "stage": getattr(e, "stage", "unknown"),
+                               "error": f"{type(e).__name__}: {e}"})
+                print(f"TIC {tic} {inj_id}: {errors[-1]['stage']} failed, {errors[-1]['error']}")
+                continue
+            truth = dict(duration_h=p["T14"] * 24, period_d=p["period"], epoch_bjd=btjd_to_bjd(p["t0"]))
+            hit = [(c.id, checks.verdict(chk[c.id])) for c in cands if _hits(c, truth, star)]
+            hit_ids = {x for x, _ in hit}
+            search.write_candidates(run_dir / "inj" / inj_id, cands)
+            checks.write_checks(run_dir / "inj" / inj_id, chk)
+            out.append(dict(
+                inj_id=inj_id, tic=tic, period_d=p["period"], t0_btjd=p["t0"], k=p["k"], b=p["b"], T14_d=p["T14"],
+                depth=p["depth"], n_transits=p["n_transits"], snr_target=p["snr_target"],
+                expected_snr=p["expected_snr"], found=bool(hit), recovered=any(v != "fail" for _, v in hit),
+                matched=";".join(f"{x}:{v}" for x, v in hit),
+                n_false_alarms=sum(c.id not in hit_ids and checks.verdict(chk[c.id]) != "fail" for c in cands),
+                seconds=sum(times.values())))
+    _write(run_dir / "injections.csv", pd.DataFrame(out, columns=INJ_COLS).to_csv(index=False))
+    if errors:
+        _write(run_dir / "errors.jsonl", "".join(json.dumps(e) + "\n" for e in errors))
+    _write(run_dir / "report.md", _injection_report(run_id, out, errors))
+    _write(run_dir / "run.json", json.dumps({
+        "set_name": "calib-injections", "run_id": run_id, "seed": seed, "n": n,
+        "created_utc": datetime.now(timezone.utc).isoformat(timespec="seconds"),
+        "build_info": _core.build_info()}, indent=1))
+    return run_dir
 
 
 # ---------------------------------------------------------------- score

@@ -6,7 +6,7 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from exoplanets import blindtest, catalogs, config, fetch, prepare, search
+from exoplanets import blindtest, catalogs, config, fetch, fit, prepare, search
 from exoplanets.checks import CheckResult, write_checks
 from exoplanets.search import Candidate, Event, write_candidates
 from synth import box, make_time, noisy_flux, write_sector_fits
@@ -363,3 +363,81 @@ def test_score_refuses_mismatched_run(tmp_data):
     stars_file(run, [1, 2])
     with pytest.raises(ValueError, match=r"11 label TICs.*\[3, 4, 5, 6, 7, 8, 9, 10, 11, 12\]"):
         blindtest.score("test", "r1")
+
+
+def synth_sector(sector=1, start=1000.0, days=9):
+    t = make_time(start, days=days)
+    n = t.size
+    flux = noisy_flux(t, seed=sector)
+    return prepare.SectorData(sector, t, flux, np.full(n, 1.5), flux * 1.01, np.full(n, 100.0), np.full(n, 10.0),
+                              np.full(n, 20.0), np.zeros(n, np.int32), 1.0, 1.0)
+
+
+def test_inject_scales_flux():
+    a, b = synth_sector(1), synth_sector(2, start=1030.0)
+    before = [(s.pdcsap.copy(), s.sap.copy()) for s in (a, b)]
+    p = dict(t0=1003.0, period=30.0, k=0.05, b=0.3, T14=0.2)
+    out = blindtest.inject([a, b], p)
+    for s, o, (pd0, sap0) in zip((a, b), out, before):
+        m = fit.transit_model(s.time, 0.05, 0.3, 1003.0, 0.2, 30.0)
+        assert m.min() < 1
+        np.testing.assert_array_equal(o.pdcsap, pd0 * m)
+        np.testing.assert_array_equal(o.sap, sap0 * m)
+        np.testing.assert_array_equal(s.pdcsap, pd0)  # input untouched
+        np.testing.assert_array_equal(s.sap, sap0)
+        for f in ("sector", "time", "pdcsap_err", "sap_bkg", "mom_centr1", "mom_centr2", "quality", "crowdsap",
+                  "flfrcsap"):
+            assert getattr(o, f) is getattr(s, f)
+
+
+def test_draw_injection_recipe(tmp_data):
+    path = write_sector_fits(config.DATA_DIR / "raw" / "s.fits", 1, make_time(1000.0, days=27),
+                             noisy_flux(make_time(1000.0, days=27)), pdcsap_err=np.full(make_time(1000.0, days=27).size, 1.5))
+    prepare.prepare_star(5, [path])
+    star = prepare.load_star(5)
+    stellar = {"rho": NAN, "mass": 0.8, "rad": 0.9}
+    draws = [blindtest.draw_injection(star, stellar, np.random.default_rng(3)) for _ in range(2)]
+    assert draws[0] == draws[1]
+    rng = np.random.default_rng(4)
+    for _ in range(4):
+        d = blindtest.draw_injection(star, stellar, rng)
+        assert 20 <= d["period"] <= 1000 and 0 <= d["b"] <= 0.9 and d["n_transits"] >= 1
+        assert np.isfinite(d["expected_snr"]) and d["expected_snr"] > 0 and 5 <= d["snr_target"] <= 40
+        assert d["depth"] == 1 - fit.transit_model([d["t0"]], d["k"], d["b"], d["t0"], d["T14"], d["period"])[0]
+        assert set(d) == {"t0", "period", "k", "b", "T14", "depth", "n_transits", "snr_target", "expected_snr"}
+
+
+def test_inject_run_writes_outputs(tmp_data, monkeypatch):
+    setup_run(tmp_data, monkeypatch, {111: lambda t: noisy_flux(t, seed=5)})
+    run_dir = blindtest.inject_run(n=2, seed=7, run_id="inj1")
+    assert run_dir == tmp_data / "runs" / "inj1"
+    inj = pd.read_csv(run_dir / "injections.csv")
+    assert list(inj.columns) == [
+        "inj_id", "tic", "period_d", "t0_btjd", "k", "b", "T14_d", "depth", "n_transits", "snr_target",
+        "expected_snr", "found", "recovered", "matched", "n_false_alarms", "seconds"]
+    assert list(inj.inj_id) == ["inj0000", "inj0001"] and set(inj.tic) == {111}
+    meta = json.loads((run_dir / "run.json").read_text())
+    assert meta["set_name"] == "calib-injections" and meta["n"] == 2 and meta["seed"] == 7
+    assert (run_dir / "report.md").exists() and (run_dir / "inj" / "inj0000" / "candidates.jsonl").exists()
+    assert (run_dir / "inj" / "inj0001" / "checks.jsonl").exists()
+    with pytest.raises(FileExistsError):
+        blindtest.inject_run(n=2, seed=7, run_id="inj1")
+
+
+class Panic(BaseException):
+    pass
+
+
+def test_run_records_panics_and_rejects_duplicates(tmp_data, monkeypatch):
+    setup_run(tmp_data, monkeypatch, {222: lambda t: noisy_flux(t, seed=3)})
+
+    def boom(star):
+        raise Panic("rust panic")
+
+    monkeypatch.setattr(search, "search_star", boom)
+    targets = pd.DataFrame({"tic": [222], "sectors": [[1]]})
+    run_dir = blindtest.run_targets(targets, "r5", DAY, invert=False)
+    err = [json.loads(x) for x in (run_dir / "errors.jsonl").read_text().splitlines()]
+    assert len(err) == 1 and err[0]["stage"] == "search" and "Panic" in err[0]["error"]
+    with pytest.raises(ValueError, match="222"):
+        blindtest.run_targets(pd.DataFrame({"tic": [222, 222], "sectors": [[1], [1]]}), "r6", DAY)

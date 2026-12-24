@@ -88,3 +88,30 @@ def test_404_fails_fast(local_http_server, tmp_data):
         download([s.url("/missing.fits")], retries=4)
     assert e.value.code == 404 and s.hits["/missing.fits"] == 1
     assert not list(tmp_data.rglob("*.fits"))
+
+
+def test_download_dedupes_and_keeps_order(tmp_data, monkeypatch):
+    calls = []
+
+    def fake_get(url, retries, timeout):
+        calls.append(url)
+        return local_path(url)
+
+    monkeypatch.setattr(fetch, "_get", fake_get)
+    urls = ["http://h/b.fits", "http://h/a.fits", "http://h/b.fits"]
+    paths = download(urls, workers=2)
+    assert paths == [local_path(u) for u in urls] and paths[0] == paths[2]
+    assert sorted(calls) == ["http://h/a.fits", "http://h/b.fits"]
+
+
+def test_download_cancels_after_first_error(tmp_data, monkeypatch):
+    calls = []
+
+    def fake_get(url, retries, timeout):
+        calls.append(url)
+        raise RuntimeError("boom")
+
+    monkeypatch.setattr(fetch, "_get", fake_get)
+    with pytest.raises(RuntimeError, match="boom"):
+        download([f"http://h/{i}.fits" for i in range(5)], workers=1)
+    assert calls == ["http://h/0.fits"]

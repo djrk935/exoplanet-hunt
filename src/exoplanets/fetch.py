@@ -1,8 +1,9 @@
 """Resumable, threaded downloader for TESS light curves on the public S3 mirror."""
 import http.client
 import os
+import threading
 import time
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, as_completed
 from pathlib import Path
 from urllib.error import HTTPError
 from urllib.parse import urlparse
@@ -55,5 +56,28 @@ def _get(url: str, retries: int, timeout: float) -> Path:
 
 
 def download(urls: list[str], workers: int = 6, retries: int = 4, timeout: float = 60) -> list[Path]:
+    """Each distinct URL once; the paths come back one per input URL, in order. The first error stops the
+    downloads not yet started and is re-raised once the running ones finish."""
+    stop = threading.Event()
+
+    def job(u):
+        if stop.is_set():
+            return None
+        try:
+            return _get(u, retries, timeout)
+        except BaseException:
+            stop.set()  # a queued job could start before the cancel below lands
+            raise
+
     with ThreadPoolExecutor(workers) as ex:
-        return list(ex.map(lambda u: _get(u, retries, timeout), urls))
+        futs = {ex.submit(job, u): u for u in dict.fromkeys(urls)}
+        done = {}
+        try:
+            for f in as_completed(futs):
+                done[futs[f]] = f.result()
+        except BaseException:
+            stop.set()
+            for f in futs:
+                f.cancel()
+            raise
+    return [done[u] for u in urls]

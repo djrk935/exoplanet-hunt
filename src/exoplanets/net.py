@@ -1,4 +1,5 @@
 """The single place for HTTP: certifi-verified TLS and the project User-Agent."""
+import http.client
 import ssl
 import urllib.request
 from pathlib import Path
@@ -17,6 +18,16 @@ def urlopen(url: str, timeout: float = 60, headers: dict | None = None):
 def download_file(url: str, dest: Path, timeout: float = 180) -> None:
     dest.parent.mkdir(parents=True, exist_ok=True)
     part = dest.with_name(dest.name + ".part")
-    with urlopen(url, timeout) as r, open(part, "wb") as f:
-        f.write(r.read())
+    n = 0
+    try:
+        with urlopen(url, timeout) as r, open(part, "wb") as f:
+            want = r.headers.get("Content-Length")
+            while chunk := r.read(1 << 20):
+                f.write(chunk)
+                n += len(chunk)
+        if want is not None and n != int(want):
+            raise http.client.IncompleteRead(b"", int(want) - n)
+    except BaseException:
+        part.unlink(missing_ok=True)
+        raise
     part.replace(dest)
