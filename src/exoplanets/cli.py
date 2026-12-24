@@ -95,6 +95,12 @@ def main(argv: list[str] | None = None) -> int:
     a = parser.parse_args(argv)
     if a.cmd == "blindtest" and a.bt == "run" and (a.set is None) == (a.tics is None):
         parser.error("give exactly one of SET and --tics")
+    if a.cmd == "blindtest" and a.bt == "score":
+        runs = (config.DATA_DIR / "runs").resolve()
+        if a.run and (Path(a.run) if Path(a.run).is_absolute() or len(Path(a.run).parts) > 1 else runs / a.run
+                      ).resolve().parent != runs:
+            parser.error(f"RUN must be a run directory directly inside {config.DATA_DIR / 'runs'}")
+        a.run = Path(a.run).resolve().name if a.run else _newest_run(a.set)
     if _core.build_info()["debug"]:
         print("refusing to run: the Rust extension is a debug build; rebuild it in release mode", file=sys.stderr)
         return 2
@@ -131,10 +137,8 @@ def main(argv: list[str] | None = None) -> int:
         else:
             print(blindtest.run_tics(a.tics, run_id, a.day, not a.no_invert))
     elif a.bt == "score":
-        run_id = a.run or _newest_run(a.set)
-        blindtest.score(a.set, _run_dir(run_id).name)
-        report = (_run_dir(run_id) / "report.md").read_text().split("\n## ")[0]
-        print(report)
+        blindtest.score(a.set, a.run)
+        print((config.DATA_DIR / "runs" / a.run / "report.md").read_text().split("\n## ")[0])
     else:
         print(blindtest.inject_run(a.n, a.seed, a.run_id))
     return 0

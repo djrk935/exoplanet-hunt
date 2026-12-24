@@ -41,3 +41,24 @@ def test_blindtest_run_needs_set_or_tics(monkeypatch):
         with pytest.raises(SystemExit) as e:
             cli.main(argv)
         assert e.value.code == 2
+
+
+def test_score_reads_runs_only_under_data_runs(monkeypatch, tmp_data, capsys):
+    monkeypatch.setattr(_core, "build_info", lambda: {"debug": False})
+    calls = []
+
+    def fake_score(set_name, run_id):
+        calls.append((set_name, run_id))
+        (tmp_data / "runs" / run_id / "report.md").write_text("# Report\n\n| target |\n\n## Planets\n\nlater\n")
+
+    monkeypatch.setattr(cli.blindtest, "score", fake_score)
+    outside = tmp_data / "elsewhere" / "r1"
+    outside.mkdir(parents=True)
+    (tmp_data / "runs" / "r1").mkdir(parents=True)
+    with pytest.raises(SystemExit) as e:
+        cli.main(["blindtest", "score", "calib", str(outside)])
+    assert e.value.code == 2 and not calls
+    assert cli.main(["blindtest", "score", "calib", "r1"]) == 0
+    assert calls == [("calib", "r1")]
+    out = capsys.readouterr().out
+    assert "| target |" in out and "later" not in out
