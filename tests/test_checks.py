@@ -45,19 +45,22 @@ def transit(t, t0, period, k, b, rho=1.0):
     return light_curve(t, t0, period, k, a, np.degrees(np.arccos(b / a)), 0.0, 90.0, fit.U_LD, "quadratic")
 
 
-def make_star(tic, model, seed=0, quality=None, nan=None):
-    """One sector: PDCSAP = SAP = LEVEL * model(t) * (1 + 3e-4 white noise), NaN where nan(t); SAP_BKG at 1% noise,
-    MOM_CENTR at 1e-3 px noise and CROWDSAP 1."""
-    t = make_time(START, DAYS)
-    n = t.size
+def make_star(tic, model, seed=0, quality=None, nan=None, starts=(START,), crowdsap=(1.0,)):
+    """A sector of DAYS from each start: PDCSAP = SAP = LEVEL * model(t) * (1 + 3e-4 white noise), NaN where nan(t);
+    SAP_BKG at 1% noise, MOM_CENTR at 1e-3 px noise, and each sector's CROWDSAP."""
     rng = np.random.default_rng(seed)
-    f = LEVEL * model(t) * (1 + 3e-4 * rng.standard_normal(n))
-    if nan is not None:
-        f[nan(t)] = np.nan
-    q = np.zeros(n, np.int32) if quality is None else quality(t)
-    sector = prepare.SectorData(1, t, f, np.full(n, LEVEL * 3e-4), f, BKG * (1 + 0.01 * rng.standard_normal(n)),
-                                10 + 1e-3 * rng.standard_normal(n), 20 + 1e-3 * rng.standard_normal(n), q, 1.0, 1.0)
-    return prepare.build_star(tic, [sector])
+    sectors = []
+    for s, (start, crowd) in enumerate(zip(starts, crowdsap), 1):
+        t = make_time(start, DAYS)
+        n = t.size
+        f = LEVEL * model(t) * (1 + 3e-4 * rng.standard_normal(n))
+        if nan is not None:
+            f[nan(t)] = np.nan
+        q = np.zeros(n, np.int32) if quality is None else quality(t)
+        sectors.append(prepare.SectorData(s, t, f, np.full(n, LEVEL * 3e-4), f, BKG * (1 + 0.01 * rng.standard_normal(n)),
+                                          10 + 1e-3 * rng.standard_normal(n), 20 + 1e-3 * rng.standard_normal(n), q,
+                                          crowd, 1.0))
+    return prepare.build_star(tic, sectors)
 
 
 def candidate(star, kind, times, duration, depth, period=None, snr=50.0):
@@ -304,6 +307,85 @@ def test_write_read_checks_round_trip(tmp_path):
     assert read_checks(tmp_path) == back and not list(tmp_path.glob("*.part"))
     with pytest.raises(FileNotFoundError):
         read_checks(tmp_path / "absent")
+
+
+def errors(results):
+    return [r for r in results if r.note.startswith("error:")]
+
+
+def test_clean_duo_across_two_sectors_passes():
+    # the test-6 planet without the sinusoid: transits at +6.3 d (sector 1) and +66.3 d (sector 2, CROWDSAP 0.95),
+    # each over a day from any edge or gap
+    k, period = 0.035, 60.0
+    times = [T_MONO, T_MONO + period]
+    star = make_star(23, lambda t: transit(t, T_MONO, period, k, B), seed=23, starts=(START, START + 55.0),
+                     crowdsap=(1.0, 0.95))
+    T = t14(period, k, B)
+    good = star.time[np.isfinite(star.flux)]  # no quality flags here, so these are the vetting-good cadences
+    covered = lambda c: np.sum(np.abs(good - c) < T / 2) >= 0.5 * T / CADENCE_D
+    aliases = []
+    for n in range(1, 11):  # dT/n whose other predicted transits all miss covered data
+        p = period / n
+        ks = np.arange(np.floor((good[0] - times[0]) / p), np.ceil((good[-1] - times[0]) / p) + 1)
+        if not any(covered(times[0] + j * p) for j in ks if j not in (0, n)):
+            aliases.append(p)
+    assert aliases == pytest.approx([60.0, 30.0, 20.0])
+    cand = candidate(star, "duo", times, T, k ** 2, period=aliases[0], snr=60.0)
+    cand = replace(cand, aliases=aliases, events=[cand.events[0], replace(cand.events[1], sector=2)])
+    res = run_checks(star, cand, st(star))
+    assert {r.name: r.status for r in res} == dict.fromkeys(checks.NAMES, "pass")
+    assert verdict(res) == "pass" and not errors(res)
+
+
+@pytest.fixture(scope="module")
+def mono_beside_planet():
+    # a mono planet (the test-6 geometry) 1.5 d from the clean planet's transits on either side
+    k, t_mono = 0.035, START + 6.8
+    star = make_star(24, lambda t: transit(t, T_FIRST, P, K, B) * transit(t, t_mono, 60.0, k, B), seed=24)
+    three = candidate(star, "periodic", TRANSITS, t14(P, K, B), K ** 2, period=P, snr=100.0)
+    return star, three, candidate(star, "mono", [t_mono], t14(60.0, k, B), k ** 2, snr=60.0)
+
+
+def test_others_exclusion_saves_a_mono_beside_a_periodic_planet(mono_beside_planet):
+    star, three, mono = mono_beside_planet
+    res = run_checks(star, mono, st(star), others=(three,))
+    assert by_name(res, "secondary").status == "pass" and not errors(res)
+
+
+# Known conflict with the rulings (test 24's second half): without others, the 3-d transits are consistent dips, so
+# secondary flags instead of failing. In the mono's T14-wide (0.293 d) boxes the 0.111-d, ~4000 ppm transits average
+# 1351-1397 ppm, and the consistency band, about [1150, 2150] ppm, holds delta_pri = 1204 ppm.
+@pytest.mark.xfail(strict=True, reason="the 3-d transits read as consistent dips: secondary flags, not fails")
+def test_mono_beside_a_periodic_planet_fails_without_others(mono_beside_planet):
+    star, _, mono = mono_beside_planet
+    assert by_name(run_checks(star, mono, st(star)), "secondary").status == "fail"
+
+
+def test_periodic_others_paths():
+    # a 5.3-d planet whose transits (+4.85, 10.15, 15.45, 20.75 d) keep 0.45 d from the clean planet's: its cadences
+    # are dropped before folding, while a P/2 candidate on the clean planet's t0 is kept
+    t53 = START + 4.85
+    star = make_star(25, lambda t: transit(t, T_FIRST, P, K, B) * transit(t, t53, 5.3, 0.05, B), seed=25)
+    three = candidate(star, "periodic", TRANSITS, t14(P, K, B), K ** 2, period=P, snr=100.0)
+    other = candidate(star, "periodic", t53 + 5.3 * np.arange(4), t14(5.3, 0.05, B), 0.05 ** 2, period=5.3)
+    half = replace(three, id="25-periodic-half", period=P / 2)
+    res = run_checks(star, three, st(star), others=(other, half))
+    assert by_name(res, "secondary").status == "pass" and not errors(res)
+
+
+def test_box_bic_finite_without_a_dip():
+    # a 0.3-d, 500 ppm bump under a 0.2-d mono: every grid box comes out with a negative depth, so the box takes
+    # depth 0 (the baseline alone) instead of an infinite BIC (R36)
+    star = make_star(26, lambda t: box(t, T_MONO, 0.3, -500e-6), seed=26)
+    cand = candidate(star, "mono", [T_MONO], 0.2, 500e-6)
+    t, f, err = redetrend(star, cand)
+    near = np.abs(t - T_MONO) <= 5.0
+    bic = fit.fit_alternatives(t[near] - T_MONO, f[near], err[near], 0.0, 0.2, bin_width=fit.bin_width(0.2))
+    assert np.isfinite(bic["box"])
+    ctx = checks._Context(star, cand, st(star), ())
+    assert np.isfinite(checks._step_dbic(ctx, T_MONO))
+    shape = by_name(run_checks(star, cand, st(star)), "shape")
+    assert shape.value is not None or not ctx.free_fit["ok"]
 
 
 def test_thresh_is_config_th():

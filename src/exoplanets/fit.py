@@ -30,14 +30,13 @@ N_PARAMS = dict(transit=5, box=4, step=3, flat=1)
 @dataclass
 class Bins:
     """Cadences sorted by time (t, f), grouped into contiguous bins: per bin its first cadence, cadence count,
-    centre, mean time, mean flux and error. Unbinned data has one cadence per bin."""
+    centre, mean flux and error. Unbinned data has one cadence per bin."""
     t: np.ndarray
     f: np.ndarray
     idx: np.ndarray
     start: np.ndarray
     n: np.ndarray
     centre: np.ndarray
-    tmean: np.ndarray
     y: np.ndarray
     err: np.ndarray
 
@@ -69,14 +68,13 @@ def bin_data(t, f, t0, width, duration):
     centre = t0 + j[start] * width
     y = np.add.reduceat(f, start) / n
     s = robust_sigma(y[np.abs(centre - t0) > duration])
-    return Bins(t, f, np.repeat(np.arange(n.size), n), start, n, centre, np.add.reduceat(t, start) / n, y,
-                s * np.sqrt(np.median(n) / n))
+    return Bins(t, f, np.repeat(np.arange(n.size), n), start, n, centre, y, s * np.sqrt(np.median(n) / n))
 
 
 def cadence_data(t, f, err):
     o = np.argsort(t, kind="stable")
     i = np.arange(t.size)
-    return Bins(t[o], f[o], i, i, np.ones(t.size, np.int64), t[o], t[o], f[o], err[o])
+    return Bins(t[o], f[o], i, i, np.ones(t.size, np.int64), t[o], f[o], err[o])
 
 
 def _data(t, f, err, t0, duration, width):
