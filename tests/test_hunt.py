@@ -5,7 +5,9 @@ import numpy as np
 import pandas as pd
 import pytest
 
-from exoplanets import blindtest, catalogs, config, fetch, hunt, search
+import urllib.error
+
+from exoplanets import blindtest, catalogs, config, fetch, hunt, manifest, search
 from synth import noisy_flux
 from test_blindtest import DAY, planet_flux, setup_run, write_manifest
 from test_review import built, tmp_run  # noqa: F401  (fixtures)
@@ -17,6 +19,7 @@ def tmag_table(tmags):
 
 
 def test_select_cuts_draws_and_writes_targets(tmp_data, monkeypatch):
+    monkeypatch.setattr(manifest, "build_manifest", lambda sectors: None)
     # stars 1-5 have 12 sectors, 6-8 have 3; star 4 is faint, star 5 has no Tmag
     write_manifest(tmp_data, {**{t: list(range(1, 13)) for t in range(1, 6)}, **{t: [1, 2, 3] for t in (6, 7, 8)}})
     asked = []
@@ -39,6 +42,7 @@ def test_select_cuts_draws_and_writes_targets(tmp_data, monkeypatch):
 
 
 def test_select_estimates_size_from_fits_on_disk(tmp_data, monkeypatch):
+    monkeypatch.setattr(manifest, "build_manifest", lambda sectors: None)
     write_manifest(tmp_data, {1: list(range(1, 11))})
     monkeypatch.setattr(catalogs, "fetch_tic_params", tmag_table({1: 9.0}))
     raw = tmp_data / "raw" / "x"
@@ -108,7 +112,7 @@ def test_interrupted_run_resumes_and_matches_a_clean_run(tmp_data, monkeypatch):
     assert outputs(run_dir) == clean
     calls.clear()
     hunt.run("h2", batch=1)
-    assert calls == [] and outputs(run_dir) == clean
+    assert calls == [333] and outputs(run_dir) == clean  # only the errored star is retried
 
 
 def test_run_refuses_an_existing_run_that_is_not_a_hunt(tmp_data, monkeypatch):
@@ -136,3 +140,67 @@ def test_review_of_a_hunt_run_has_only_new_candidates_that_do_not_fail(tmp_run):
     (tmp_run / "run.json").write_text(json.dumps(meta | {"set_name": "hunt"}))
     text = build_review(tmp_run).read_text()
     assert f'href="{d}.html"' in text and p not in text and m not in text and "1 candidates" in text
+
+
+def http_error(code):
+    return urllib.error.HTTPError("https://x", code, "msg", {}, None)
+
+
+def only_tic_fails(bad, exc, count=None):
+    """A fake fetch.download that raises exc for any URL of star `bad` (every time, or the first `count` times)."""
+    seen = []
+
+    def dl(urls, *a, **k):
+        if any(f"tess{bad}-" in u for u in urls) and (count is None or len(seen) < count):
+            seen.append(urls)
+            raise exc
+    return dl
+
+
+def test_permanent_download_error_is_a_star_error_and_the_run_completes(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    monkeypatch.setattr(fetch, "download", only_tic_fails(222, http_error(404)))
+    run_dir = hunt.run("d1", batch=3)
+    err = [json.loads(x) for x in (run_dir / "errors.jsonl").read_text().splitlines()]
+    assert {(e["tic"], e["stage"]) for e in err} == {(222, "download"), (333, "prepare")}
+    assert list(pd.read_csv(run_dir / "timing.csv").tic) == [111]
+
+
+def test_transient_download_error_stops_the_run_and_a_rerun_finishes_it(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    clean = outputs(hunt.run("clean", batch=1))
+    monkeypatch.setattr(fetch, "download", only_tic_fails(222, urllib.error.URLError("offline"), count=2))
+    with pytest.raises(urllib.error.URLError):
+        hunt.run("d2", batch=1)
+    assert outputs(tmp_data / "runs" / "d2")["tics"] == [111]
+    hunt.run("d2", batch=1)
+    assert outputs(tmp_data / "runs" / "d2") == clean
+
+
+def test_resume_retries_errored_stars_and_clears_errors(tmp_data, monkeypatch):
+    setup_hunt(tmp_data, monkeypatch)
+    run_dir = hunt.run("r1")
+    assert (run_dir / "errors.jsonl").exists()  # 333 is a corrupt file
+    t = fetch.local_path(fetch.s3_url(333, 1, "tess333-s0001_lc.fits"))
+    t.write_bytes(fetch.local_path(fetch.s3_url(222, 1, "tess222-s0001_lc.fits")).read_bytes())
+    seen = []
+    real = blindtest.process_star
+    monkeypatch.setattr(blindtest, "process_star", lambda tic, *a, **k: seen.append(tic) or real(tic, *a, **k))
+    hunt.run("r1")
+    assert seen == [333]  # only the errored star is redone
+    assert not (run_dir / "errors.jsonl").exists()
+    assert list(pd.read_csv(run_dir / "timing.csv").tic) == [111, 222, 333]
+
+
+def test_select_builds_the_manifest_for_sectors_1_to_109(tmp_data, monkeypatch):
+    scripts = tmp_data / "manifest" / "scripts"
+    scripts.mkdir(parents=True)
+    for n in range(1, 110):
+        lines = [f"curl -o tess2018206045859-s{n:04d}-{t:016d}-0120-s_lc.fits https://x/y\n"
+                 for t in (1, 2) if n <= 12 or t == 2 and n <= 30]
+        (scripts / f"tesscurl_sector_{n}_lc.sh").write_text("".join(lines))
+    write_manifest(tmp_data, {99: [1]})  # a stale partial manifest from an earlier `hunt manifest`
+    monkeypatch.setattr(catalogs, "fetch_tic_params", tmag_table({1: 9.0, 2: 9.0}))
+    out = hunt.select(min_sectors=10, max_tmag=13, limit=10, seed=1)
+    assert out["n_stars"] == 2 and out["n_files"] == 12 + 30
+    assert manifest.star_table(pd.read_parquet(tmp_data / "manifest" / "files.parquet")).tic.nunique() == 2

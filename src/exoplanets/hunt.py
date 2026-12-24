@@ -2,14 +2,14 @@
 import json
 import os
 import shutil
+from urllib.error import HTTPError
 from datetime import datetime, timezone
 from pathlib import Path
 
 import numpy as np
 import pandas as pd
 
-from . import _core, blindtest, catalogs, checks, config, fetch, novelty, search
-from .manifest import star_table
+from . import _core, blindtest, catalogs, checks, config, fetch, manifest, novelty, search
 
 DEFAULT_SEED = 20261224
 BATCH = 25  # stars downloaded and processed per step (about 1 GB at 20 sectors each)
@@ -24,8 +24,9 @@ def _file_bytes() -> float:
 def select(min_sectors=10, max_tmag=13.0, limit=1000, seed=DEFAULT_SEED) -> dict:
     """Write DATA_DIR/hunt/targets.csv (tic, sectors, tmag, n_sectors): a seeded random draw of `limit` stars with
     at least min_sectors sectors and Tmag <= max_tmag. TIC parameters are fetched only for stars passing the
-    sector cut. Returns {n_stars, n_files, gb}, gb being the estimated download."""
-    stars = star_table(pd.read_parquet(config.DATA_DIR / "manifest" / "files.parquet"))
+    sector cut. The manifest is rebuilt for sectors 1-109 first. Returns {n_stars, n_files, gb}, gb being the estimated download."""
+    manifest.build_manifest(range(1, 110))  # sectors 1-109; cached scripts are reused, a 404 sector is skipped
+    stars = manifest.star_table(pd.read_parquet(config.DATA_DIR / "manifest" / "files.parquet"))
     stars = stars[stars.n_sectors >= min_sectors]
     tmag = catalogs.fetch_tic_params(list(stars.tic)).set_index("tic").tmag
     stars = stars.assign(tmag=stars.tic.map(tmag))
@@ -52,6 +53,7 @@ def _commit(shard: Path, tic, result, error, stellar) -> None:
     """Write one star's results into stars/{tic}/; the final rename is the star's done marker."""
     tmp = shard.with_name(f".{tic}.tmp")
     shutil.rmtree(tmp, ignore_errors=True)
+    shutil.rmtree(shard, ignore_errors=True)  # a retried star replaces its errored shard
     tmp.mkdir(parents=True)
     if result:
         search.write_candidates(tmp, result["cands"])
@@ -83,8 +85,19 @@ def _merge(run_dir: Path, tics) -> None:
     for f, parts in texts.items():
         if parts or f != "errors.jsonl":
             blindtest._write(run_dir / f, "".join(parts))
+        else:
+            (run_dir / f).unlink(missing_ok=True)
     blindtest._write(run_dir / "timing.csv",
                      pd.DataFrame(timing, columns=blindtest.TIMING_COLS).to_csv(index=False))
+
+
+def _failed(shard: Path) -> bool:
+    """True when the star still has to run: no shard yet, or a shard that records an error."""
+    return not shard.is_dir() or json.loads((shard / "meta.json").read_text())["error"] is not None
+
+
+def _permanent(e) -> bool:
+    return isinstance(e, HTTPError) and 400 <= e.code < 500 and e.code not in (408, 429)
 
 
 def run(run_id=None, batch=BATCH) -> Path:
@@ -92,7 +105,8 @@ def run(run_id=None, batch=BATCH) -> Path:
     (set name "hunt"). Stars are downloaded and processed `batch` at a time. Each finished star is saved as
     stars/{tic}/ and the run-level files are rewritten from the saved stars after every batch and on interruption,
     so a re-run with the same run_id skips finished stars and completes the run. A star that raises is recorded in
-    errors.jsonl and counts as finished."""
+    errors.jsonl; a resume retries it. A permanent download error (HTTP 4xx other than 408/429) is that star's error
+    (stage "download"); any other download failure stops the run, and a re-run retries it."""
     run_id = run_id or f"hunt-{datetime.now(timezone.utc):%Y%m%d-%H%M%S}"
     run_dir = config.DATA_DIR / "runs" / run_id
     targets = _targets()
@@ -114,21 +128,35 @@ def run(run_id=None, batch=BATCH) -> Path:
     rows = {int(r["tic"]): r for r in catalogs.fetch_tic_params(tics).to_dict("records")}
     stars = run_dir / "stars"
     stars.mkdir(exist_ok=True)
-    todo = [t for t in tics if not (stars / str(t)).is_dir()]
+    todo = [t for t in tics if _failed(stars / str(t))]
     try:
         for i in range(0, len(todo), batch):
             part = todo[i : i + batch]
-            fetch.download([u for t in part for u in urls[t]])
+            try:
+                fetch.download([u for t in part for u in urls[t]])
+                batch_ok = True
+            except Exception:
+                batch_ok = False  # find the failing star below, one star at a time
             for tic in part:
                 result = error = None
                 try:
-                    result = blindtest.process_star(tic, [fetch.local_path(u) for u in urls[tic]], rows.get(tic),
-                                                    known, tces, invert=False)
-                except (KeyboardInterrupt, SystemExit):
-                    raise
-                except BaseException as e:  # a Rust panic derives from BaseException
+                    if not batch_ok:
+                        fetch.download(urls[tic])
+                except Exception as e:
+                    if not _permanent(e):
+                        raise  # transient: stop the run, a re-run retries
+                    e.stage = "download"
                     error = blindtest.error_row(tic, e)
-                    print(f"TIC {tic}: {error['stage']} failed, {error['error']}")
+                    print(f"TIC {tic}: download failed, {error['error']}")
+                if error is None:
+                    try:
+                        result = blindtest.process_star(tic, [fetch.local_path(u) for u in urls[tic]], rows.get(tic),
+                                                        known, tces, invert=False)
+                    except (KeyboardInterrupt, SystemExit):
+                        raise
+                    except BaseException as e:  # a Rust panic derives from BaseException
+                        error = blindtest.error_row(tic, e)
+                        print(f"TIC {tic}: {error['stage']} failed, {error['error']}")
                 _commit(stars / str(tic), tic, result, error, rows.get(tic) or {})
             _merge(run_dir, tics)
     finally:
