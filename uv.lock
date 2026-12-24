@@ -676,7 +676,7 @@ dependencies = [
     { name = "numpy" },
     { name = "pandas" },
     { name = "pyarrow" },
-    { name = "pytest" },
+    { name = "scipy" },
     { name = "transitleastsquares" },
     { name = "wotan" },
 ]
@@ -684,6 +684,7 @@ dependencies = [
 [package.dev-dependencies]
 dev = [
     { name = "maturin" },
+    { name = "pytest" },
 ]
 
 [package.metadata]
@@ -695,13 +696,16 @@ requires-dist = [
     { name = "numpy" },
     { name = "pandas", specifier = ">=2.3.3" },
     { name = "pyarrow" },
-    { name = "pytest", specifier = ">=9.2.0" },
+    { name = "scipy", specifier = ">=1.18.1" },
     { name = "transitleastsquares", specifier = ">=2.3.0" },
     { name = "wotan", specifier = ">=2.1.2" },
 ]
 
 [package.metadata.requires-dev]
-dev = [{ name = "maturin", specifier = ">=1.17.0" }]
+dev = [
+    { name = "maturin", specifier = ">=1.17.0" },
+    { name = "pytest", specifier = ">=9.2.0" },
+]
 
 [[package]]
 name = "fbpca"
