@@ -53,3 +53,20 @@ def test_build_manifest_live(tmp_data):
     df = manifest.build_manifest([1, 2])
     assert set(df.sector) == {1, 2} and len(df) > 10000
     assert (tmp_data / "manifest" / "files.parquet").exists()
+
+
+def test_build_manifest_of_no_sector_writes_an_empty_table_atomically(tmp_data, monkeypatch):
+    assert manifest.build_manifest([]).empty  # no manifest folder yet
+    path = tmp_data / "manifest" / "files.parquet"
+    assert pd.read_parquet(path).empty
+    real = pd.DataFrame.to_parquet
+
+    def interrupted(self, dest, *a, **k):
+        Path(dest).write_bytes(b"half a parquet file")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        manifest.build_manifest([])
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", real)
+    assert pd.read_parquet(path).empty

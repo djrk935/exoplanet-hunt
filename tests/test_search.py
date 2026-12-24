@@ -503,8 +503,15 @@ def test_candidates_roundtrip(tmp_path, duo_cands):
         Candidate(id="7-periodic-1400.100", tic=7, kind="periodic", events=[ev, ev2], period=3.7, aliases=[],
                   t0=1400.1, duration=0.12, depth=8e-4, snr=20.0, sde=12.3),
     ]
-    write_candidates(tmp_path / "run", cands)
-    assert read_candidates(tmp_path / "run") == cands
+    assert read_candidates(write_candidates(tmp_path / "run", cands)) == cands
     write_candidates(tmp_path / "real", duo_cands)  # numpy-derived values must serialise too
     assert read_candidates(tmp_path / "real") == duo_cands
     assert sorted(p.name for p in (tmp_path / "real").iterdir()) == ["candidates.jsonl"]
+
+
+def test_merge_keeps_the_bls_sde_when_the_linked_candidate_wins():
+    e = lambda t0: Event(1, t0, 0.1, 0.001, 9.0, 9.0, 1.0, 1, 50, 5.0, 5.0)
+    bls = Candidate("b", 1, "periodic", [e(10.0), e(20.0), e(30.0)], 10.0, [], 10.0, 0.1, 0.001, 9.0, 12.5)
+    linked = Candidate("l", 1, "periodic", [e(10.0), e(20.0), e(40.0)], 10.0, [], 10.0, 0.1, 0.001, 11.0, None)
+    (m,) = search._merge([bls], [linked])
+    assert m.id == "l" and m.sde == 12.5 and [x.t0 for x in m.events] == [10.0, 20.0, 30.0, 40.0]

@@ -118,26 +118,28 @@ def test_rejects_nonpositive_ivar(v):
         _core.single_box_search(**a)
 
 
-BAD = {
-    "length-mismatch": dict(r=np.zeros(99)),
-    "empty": dict(t=np.zeros(0), r=np.zeros(0), ivar=np.zeros(0)),
-    "no-durations": dict(durations=np.zeros(0)),
-    "nan-duration": dict(durations=np.array([0.04, np.nan])),
-    "inf-duration": dict(durations=np.array([0.04, np.inf])),
-    "zero-duration": dict(durations=np.array([0.04, 0.0])),
-    "negative-duration": dict(durations=np.array([-0.04])),
-    "zero-step": dict(t0_step=0.0),
-    "negative-step": dict(t0_step=-STEP),
-    "nan-step": dict(t0_step=np.nan),
-    "inf-step": dict(t0_step=np.inf),
-    "huge-grid": dict(t0_step=1e-12),
-    "min-points-0": dict(min_points=0),
+DURATIONS_BAD = "durations must be non-empty, finite and positive"
+STEP_BAD = "t0_step must be finite and positive"
+BAD = {  # each case must trip its own check, not a later guard such as the 1e8 grid
+    "length-mismatch": (dict(r=np.zeros(99)), "t, r and ivar must have the same length"),
+    "empty": (dict(t=np.zeros(0), r=np.zeros(0), ivar=np.zeros(0)), "t must not be empty"),
+    "no-durations": (dict(durations=np.zeros(0)), DURATIONS_BAD),
+    "nan-duration": (dict(durations=np.array([0.04, np.nan])), DURATIONS_BAD),
+    "inf-duration": (dict(durations=np.array([0.04, np.inf])), DURATIONS_BAD),
+    "zero-duration": (dict(durations=np.array([0.04, 0.0])), DURATIONS_BAD),
+    "negative-duration": (dict(durations=np.array([-0.04])), DURATIONS_BAD),
+    "zero-step": (dict(t0_step=0.0), STEP_BAD),
+    "negative-step": (dict(t0_step=-STEP), STEP_BAD),
+    "nan-step": (dict(t0_step=np.nan), STEP_BAD),
+    "inf-step": (dict(t0_step=np.inf), STEP_BAD),
+    "huge-grid": (dict(t0_step=1e-12), "t0 grid over 1e8 points"),
+    "min-points-0": (dict(min_points=0), "min_points must be at least 1"),
 }
 
 
-@pytest.mark.parametrize("kw", BAD.values(), ids=BAD.keys())
-def test_rejects_bad_arguments(kw):
-    with pytest.raises(ValueError):
+@pytest.mark.parametrize("kw, match", BAD.values(), ids=BAD.keys())
+def test_rejects_bad_arguments(kw, match):
+    with pytest.raises(ValueError, match=match):
         _core.single_box_search(**_args(**kw))
 
 

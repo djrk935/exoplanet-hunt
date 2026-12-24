@@ -229,7 +229,7 @@ def test_background_flags(clean):
 
 
 def test_missing_stellar_params_skip(clean):
-    # the clean planet's free-fit k + b is about 0.36 and its CROWDSAP 1, so no radius-free rule fires
+    # the clean planet's free-fit k + b is about 0.06 (k 0.059, b -> 0) and its CROWDSAP 1, so no radius-free rule fires
     for stellar in (None, dict(st(clean[0]), rad=np.nan, mass=np.nan, rho=np.nan)):
         res = {r.name: r for r in run_checks(*clean, stellar)}
         assert res["size"].status == "skip" and res["size"].note == "rad missing"
@@ -407,3 +407,21 @@ def test_box_bic_finite_without_a_dip():
 
 def test_thresh_is_config_th():
     assert checks.THRESH is config.TH and CHK_KEYS <= set(config.TH)
+
+
+def test_only_numeric_errors_fail_a_fit_start(monkeypatch):
+    t = 1000 + np.arange(-0.5, 0.5, 2 / 1440)
+    f = fit.transit_model(t, 0.1, 0.3, 1000.0, 0.15) + 3e-4 * np.random.default_rng(1).standard_normal(t.size)
+    err = np.full(t.size, 3e-4)
+
+    def raising(exc):
+        def least_squares(*a, **k):
+            raise exc
+        return least_squares
+
+    monkeypatch.setattr(fit, "least_squares", raising(np.linalg.LinAlgError("singular")))
+    r = fit.fit_transit(t, f, err, 1000.0, 0.15)
+    assert not r["ok"] and r["note"] == "every start failed: LinAlgError: singular"
+    monkeypatch.setattr(fit, "least_squares", raising(TypeError("a programming error")))
+    with pytest.raises(TypeError):  # never silently becomes a failed fit, which would make size and density skip
+        fit.fit_transit(t, f, err, 1000.0, 0.15)

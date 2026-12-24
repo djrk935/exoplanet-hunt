@@ -1,4 +1,5 @@
 """Manifest of SPOC 2-minute light-curve files per star and sector."""
+import os
 import re
 import warnings
 from typing import Iterable
@@ -37,7 +38,10 @@ def build_manifest(sectors: Iterable[int]) -> pd.DataFrame:
                 continue
         frames.append(parse_curl_script(script.read_text()))
     df = pd.concat(frames, ignore_index=True) if frames else parse_curl_script("")
-    df.to_parquet(d / "files.parquet", index=False)
+    d.mkdir(parents=True, exist_ok=True)
+    part = d / "files.parquet.part"
+    df.to_parquet(part, index=False)
+    os.replace(part, d / "files.parquet")
     return df
 
 

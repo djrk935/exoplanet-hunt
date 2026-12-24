@@ -1,4 +1,5 @@
 """Reference catalogs (TOI, CTOI, NASA archive, TCEs) and TIC stellar parameters."""
+import os
 import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
@@ -83,12 +84,16 @@ def fetch_tic_params(tics: list[int]) -> pd.DataFrame:
     todo = [t for t in want if t not in have]
     for i in range(0, len(todo), 500):
         t = Catalogs.query_criteria(catalog="Tic", ID=todo[i : i + 500])
+        if not len(t):  # MAST answers a chunk with no TIC match with a table without columns
+            continue
         df = t.to_pandas()  # masked values become NaN
         df = df.rename(columns={"ID": "tic", "Teff": "teff", "Tmag": "tmag"})[TIC_COLS]
         df["tic"] = df["tic"].astype(np.int64)
         cache = pd.concat(([cache] if len(cache) else []) + [df], ignore_index=True).drop_duplicates("tic", keep="last")
         path.parent.mkdir(parents=True, exist_ok=True)
-        cache.to_parquet(path)  # saved per batch: a failure at batch 50 keeps batches 1-49
+        part = path.with_name(path.name + ".part")  # saved per batch: a failure at batch 50 keeps batches 1-49
+        cache.to_parquet(part)
+        os.replace(part, path)  # a Ctrl-C during the write leaves the cache readable
     return cache[cache.tic.isin(want)].reset_index(drop=True)
 
 

@@ -54,7 +54,8 @@ class Event:
 
 @dataclass
 class Candidate:
-    """kind is 'mono', 'duo' or 'periodic'; a duo's period is its dT and aliases its surviving dT/n."""
+    """kind is 'mono', 'duo' or 'periodic'; aliases are a duo's surviving dT/n, longest first, and its period is
+    aliases[0]."""
     id: str
     tic: int
     kind: str
@@ -404,7 +405,7 @@ def find_periodic(star):
 
 def _merge(bls, linked):
     """A BLS and a linked candidate with periods within 1% and epochs within 0.5 D (modulo the period) are
-    one signal: keep the higher snr and add the other's events that overlap none of its own."""
+    one signal: keep the higher snr and add the other's events that overlap none of its own. The BLS SDE is kept."""
     linked, out = list(linked), []
     for b in bls:
         same = next((c for c in linked if abs(c.period / b.period - 1) < DEDUPE_PERIOD_REL
@@ -417,7 +418,7 @@ def _merge(bls, linked):
         keep, other = (b, same) if b.snr >= same.snr else (same, b)
         extra = [e for e in other.events
                  if all(abs(e.t0 - k.t0) >= OVERLAP * (e.duration + k.duration) for k in keep.events)]
-        out.append(replace(keep, events=sorted(keep.events + extra, key=lambda e: e.t0)))
+        out.append(replace(keep, events=sorted(keep.events + extra, key=lambda e: e.t0), sde=b.sde))
     return out + linked
 
 
@@ -438,13 +439,13 @@ def search_star(star):
 
 
 def write_candidates(run_dir, cands):
-    """Write run_dir/candidates.jsonl, one candidate per line with its events, atomically."""
+    """Write run_dir/candidates.jsonl, one candidate per line with its events, atomically; returns run_dir."""
     out = Path(run_dir) / "candidates.jsonl"
     out.parent.mkdir(parents=True, exist_ok=True)
     part = out.with_name(out.name + ".part")
     part.write_text("".join(json.dumps(asdict(c)) + "\n" for c in cands))
     os.replace(part, out)
-    return out
+    return Path(run_dir)
 
 
 def read_candidates(run_dir):

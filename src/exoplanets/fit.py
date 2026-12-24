@@ -145,7 +145,8 @@ def fit_transit(t, f, err, t0, duration, rho_star=None, period=None, bin_width=N
         x0 = np.clip([c0, np.sqrt(max(d0, DEPTH_START_MIN)), beta, t0, D], lb + START_INSET, ub - START_INSET)
         try:
             res = least_squares(resid, x0, bounds=(lb, ub), method="trf", x_scale="jac")
-        except Exception as exc:  # this start failed; the others may still converge
+        except (ValueError, np.linalg.LinAlgError, FloatingPointError, ZeroDivisionError) as exc:
+            # this start failed numerically; the others may still converge (a programming error raises)
             notes.append(f"{type(exc).__name__}: {exc}")
             continue
         if np.isfinite(res.cost) and (best is None or res.cost < best.cost):

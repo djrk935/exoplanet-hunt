@@ -215,3 +215,25 @@ def test_tic_params_keep_finished_batches_when_a_query_fails(tmp_data, monkeypat
         catalogs.fetch_tic_params(list(range(1, 1501)))
     calls.clear()
     assert len(catalogs.fetch_tic_params(list(range(1, 1501)))) == 1500 and len(calls) == 1  # only batch 3 redone
+
+
+def test_empty_mast_chunk_is_skipped(tmp_data, monkeypatch):
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", lambda **kw: Table())  # no row and no column
+    df = catalogs.fetch_tic_params([1, 2])
+    assert df.empty and list(df.columns) == catalogs.TIC_COLS
+
+
+def test_tic_cache_write_is_atomic(tmp_data, monkeypatch):
+    monkeypatch.setattr(catalogs.Catalogs, "query_criteria", lambda **kw: _tic_table(1.0))
+    catalogs.fetch_tic_params([1, 2])
+    real = pd.DataFrame.to_parquet
+
+    def interrupted(self, dest, *a, **k):
+        Path(dest).write_bytes(b"half a parquet file")
+        raise KeyboardInterrupt
+
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", interrupted)
+    with pytest.raises(KeyboardInterrupt):
+        catalogs.fetch_tic_params([3])
+    monkeypatch.setattr(pd.DataFrame, "to_parquet", real)
+    assert set(catalogs.fetch_tic_params([1, 2]).tic) == {1, 2}  # the cache still reads

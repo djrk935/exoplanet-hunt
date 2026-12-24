@@ -1,7 +1,7 @@
 //! Single-transit box search: the best box per t0 over a set of durations.
-//! A port of `exoplanets.refsearch.single_box_reference`, which defines every value. The t0 grid,
-//! the window edges and the medians use the reference's own f64 expressions, so they match it bit
-//! for bit; the window sums match it to rounding.
+//! A port of `exoplanets.refsearch.single_box_reference`, which defines every value. The t0 grid
+//! and the window edges use the reference's own f64 expressions, so they match it bit for bit; the
+//! medians and the window sums match it to rounding.
 
 use super::median;
 use rayon::prelude::*;
@@ -18,7 +18,8 @@ pub struct SingleBox {
     pub sigma_d: Vec<f64>,
 }
 
-/// t0 values per parallel task. Fixed, so the output never depends on the thread count.
+/// t0 values per parallel task. Each task seeds its window pointers by binary search, so the output
+/// depends on neither this size nor the thread count.
 const CHUNK: usize = 512;
 
 /// Neumaier-compensated prefix sums: the sum of x[..k] is s[k] + c[k].

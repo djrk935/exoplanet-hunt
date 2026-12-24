@@ -21,14 +21,16 @@ TH = dict(
     # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): lowest cut with FA <= 0.04 (R49 re-grid)
     mono_candidate=10.5,
     duo_each=7.0,
-    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): the floor: higher cuts only lose injections
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): never binds next to duo_each, as hypot(7, 7) is
+    # 9.9; 10.0 ties, 10.5 loses a calib planet, 11.0 removes the last null FA but loses an injection and an SNR >= 15
+    # calib planet
     duo_combined=9.8,
     sde=9.0,
     periodic_snr=7.1,
     per_transit_snr=3.0,
     min_transits=3,
     alias_drop_snr=3.0,
-    # vetting checks (Task 9); starting values for the Task 13 calibration
+    # vetting checks (Task 9); Task 13 calibrated the ones noted and kept the rest; all frozen since the blind test
     chk_edge_t14=2.0,
     chk_edge_coverage=0.75,
     chk_edge_share=0.5,
@@ -52,14 +54,16 @@ TH = dict(
     chk_density_max_duty=1 / 3,  # D/P > 1/3 needs a/R* < 1.155 (1 + k) at b = 0: an orbit skimming the star
     chk_centroid_S=3.0,
     chk_centroid_flag_arcsec=10.5,
-    chk_centroid_fail_arcsec=np.inf,  # centroid flags only in v1; Task 13 may set 15.0
+    chk_centroid_fail_arcsec=np.inf,  # centroid flags only in v1 (R34); Task 13 left the fail cut off
     chk_odd_even_z=3.0,
     chk_odd_even_fail_z=5.0,
     chk_duo_depth_sys=0.05,
     chk_sec_snr=3.0,
     chk_sec_depth=0.1,
     chk_sec_any_snr=7.0,
-    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): fails 16 of 82 FAs (3 periodic), no planet
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): fails 16 of 82 FAs (3 periodic), no planet.
+    # R51: at z = 0 consistent() is the strict test corr * dp <= d <= dp (chk_sec_consistent_sys is inert), so a mono
+    # or duo fails on any other significant unexplained dip outside that range: a uniqueness test
     chk_sec_consistent_z=0.0,
     chk_sec_consistent_sys=0.05,
     chk_sec_albedo=1.0,
