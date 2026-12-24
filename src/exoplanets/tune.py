@@ -21,8 +21,9 @@ from .timeconv import bjd_to_btjd, btjd_to_bjd, has_period
 MONO = tuple(np.round(np.arange(10.0, 30.01, 0.5), 1).tolist())  # mono_candidate, never below the loose run's 10.0
 DUO = (9.8,) + tuple(np.round(np.arange(10.0, 30.01, 0.5), 1).tolist())  # duo_combined, never below its 9.8
 # vetting variants: TH overrides tried on every cut, a key left out keeping the runs' value; one is the runs' own
-VET = tuple(dict(chk_edge_fail_t14=f, chk_sec_consistent_z=z) for f in (0.0, 0.05, 0.25, 2.0) for z in (3.0, 1.0, 0.0))
-NEUTRAL = dict(chk_edge_fail_t14=0.0)  # keys added after the runs, at the values that reproduce them
+VET = tuple(dict(chk_edge_fail_t14=f, chk_sec_consistent_z=z, chk_density_max_duty=m)
+            for f in (0.0, 0.05, 0.25, 2.0) for z in (3.0, 1.0, 0.0) for m in (np.inf, 1 / 3))
+NEUTRAL = dict(chk_edge_fail_t14=0.0, chk_density_max_duty=np.inf)  # keys added after the runs, at today's behaviour
 PLANET_RP_MAX = 22.0  # R_earth: an injection that needs a larger planet is not a planet (R48 section 3)
 OBJECTIVE = ["inj_ps_rec15", "inj_ps_rec", "recovery_all"]  # maximised in this order
 EPS = 1e-9  # rates are compared to the limits with this tolerance

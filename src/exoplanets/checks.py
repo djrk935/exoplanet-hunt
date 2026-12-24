@@ -47,7 +47,8 @@ _THRESHOLDS = dict(
     size="fail: Rp > {chk_size_rp_fail:g} R_earth or k + b > {chk_size_kb_fail:g} (free fit: guard dchi2 > "
          "{chk_size_dchi2:g}); flag: Rp >= {chk_size_rp_flag:g}, k + b > {chk_size_kb_flag:g} or CROWDSAP < "
          "{chk_size_crowd:g}",
-    density="fail: T_circ / T14 < {chk_density_q:g} with guard dchi2 > {chk_density_dchi2:g}; flag: T_circ / T14 < "
+    density="fail: D / P > {chk_density_max_duty:.3g} (periodic, duo), or T_circ / T14 < {chk_density_q:g} with guard "
+            "dchi2 > {chk_density_dchi2:g}; flag: T_circ / T14 < "
             "{chk_density_q:g}, P_est < P / {chk_density_short:g} (mono: P_cov), giant host (mono)",
     centroid="flag: S > {chk_centroid_S:g} and offset > {chk_centroid_flag_arcsec:g} arcsec; fail: offset > "
              "{chk_centroid_fail_arcsec:g} arcsec",
@@ -590,6 +591,9 @@ def _t_circ(P, rho):
 
 def _density(ctx):
     th, c = THRESH, ctx.cand
+    duty = c.duration / c.period if c.period else 0.0  # a mono has no period
+    if duty > th["chk_density_max_duty"]:  # before any fit: no orbit holds a transit this long for its period
+        return "fail", duty, f"D/P {duty:.3f} > {th['chk_density_max_duty']:.3g}"
     giant = c.kind == "mono" and str(ctx.stellar.get("lumclass")).strip().upper() == "GIANT"
     rho = ctx.rho
     if rho is None:

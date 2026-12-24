@@ -481,9 +481,10 @@ def test_local_sigma_fallback(mono_star, monkeypatch):
     assert e.snr_d == pytest.approx(e.depth / res["sigma_d"][np.searchsorted(durs, e.duration)], rel=1e-9)
 
 
-def test_red_noise_and_sub_candidate_dips(red_noise_star):
+def test_red_noise_and_sub_candidate_dips(red_noise_star, monkeypatch):
     # a 600 ppm dip inside 3 d of extra 1200 ppm noise is not an event: its local sigma decides (R25a). The
     # isolated dip clears mono_trigger but not mono_candidate: an event, not a mono
+    monkeypatch.setitem(config.TH, "mono_candidate", 15.0)  # above the isolated dip's snr 11.7; the tuned 10.5 is not
     (e,) = find_events(red_noise_star)
     assert abs(e.t0 - T_ISO) < 0.05 and config.TH["mono_trigger"] <= e.snr_d < config.TH["mono_candidate"]
     assert search_star(red_noise_star) == []

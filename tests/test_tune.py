@@ -43,8 +43,8 @@ def test_cut_releases_duo_events_as_monos():
 
 # ---------------------------------------------------------------- a tiny calibration run and injection run
 
-# the runs' thresholds: today's defaults before tuning, written before chk_edge_fail_t14 existed
-LOOSE = {**{k: v for k, v in config.TH.items() if k != "chk_edge_fail_t14"}, "mono_candidate": 10.0,
+# the runs' thresholds: today's defaults before tuning, written before the keys in tune.NEUTRAL existed
+LOOSE = {**{k: v for k, v in config.TH.items() if k not in tune.NEUTRAL}, "mono_candidate": 10.0,
          "duo_combined": 9.8, "chk_sec_consistent_z": 3.0}
 VERDICT = {}  # candidate id -> verdict under the loose thresholds
 EDGY = set()  # candidate ids that the gap_edge fail rule fails

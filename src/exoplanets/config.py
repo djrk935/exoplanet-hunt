@@ -18,8 +18,8 @@ P_MAX_D = 40.0
 
 TH = dict(
     mono_trigger=10.0,
-    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): lowest cut meeting 0.05 FA per inverted copy
-    mono_candidate=18.5,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): lowest cut with FA <= 0.04 (R49 re-grid)
+    mono_candidate=10.5,
     duo_each=7.0,
     # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): the floor: higher cuts only lose injections
     duo_combined=9.8,
@@ -48,6 +48,8 @@ TH = dict(
     chk_density_q=0.6,
     chk_density_dchi2=9.0,
     chk_density_short=8.0,
+    # Task 13 calibration (calib-perm-20261224, inject-perm-20261224): R49, fixed by geometry, not tuned
+    chk_density_max_duty=1 / 3,  # D/P > 1/3 needs a/R* < 1.155 (1 + k) at b = 0: an orbit skimming the star
     chk_centroid_S=3.0,
     chk_centroid_flag_arcsec=10.5,
     chk_centroid_fail_arcsec=np.inf,  # centroid flags only in v1; Task 13 may set 15.0

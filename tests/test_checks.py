@@ -22,9 +22,10 @@ CHK_KEYS = {
     "chk_edge_t14", "chk_edge_coverage", "chk_edge_share", "chk_edge_fail_t14", "chk_dump_t14", "chk_bkg_sigma",
     "chk_bkg_frac", "chk_shape_box_dchi2", "chk_shape_step_dbic", "chk_size_rp_fail", "chk_size_rp_flag",
     "chk_size_kb_fail", "chk_size_kb_flag", "chk_size_crowd", "chk_size_dchi2", "chk_density_q", "chk_density_dchi2",
-    "chk_density_short", "chk_centroid_S", "chk_centroid_flag_arcsec", "chk_centroid_fail_arcsec", "chk_odd_even_z",
-    "chk_odd_even_fail_z", "chk_duo_depth_sys", "chk_sec_snr", "chk_sec_depth", "chk_sec_any_snr",
-    "chk_sec_consistent_z", "chk_sec_consistent_sys", "chk_sec_albedo", "chk_sec_albedo_thermal",
+    "chk_density_short", "chk_density_max_duty", "chk_centroid_S", "chk_centroid_flag_arcsec",
+    "chk_centroid_fail_arcsec", "chk_odd_even_z", "chk_odd_even_fail_z", "chk_duo_depth_sys", "chk_sec_snr",
+    "chk_sec_depth", "chk_sec_any_snr", "chk_sec_consistent_z", "chk_sec_consistent_sys", "chk_sec_albedo",
+    "chk_sec_albedo_thermal",
 }
 
 
@@ -242,6 +243,21 @@ def test_density_fails_background_giant_eb():
     r = by_name(run_checks(star, candidate(star, "periodic", TRANSITS, T, 0.01, period=P, snr=300.0), st(star)),
                 "density")
     assert r.status == "fail" and r.value < config.TH["chk_density_q"]
+
+
+def test_density_fails_a_duty_cycle_no_orbit_allows(monkeypatch):
+    star = make_star(21, lambda t: np.ones_like(t), seed=21)
+    density = lambda cand: by_name(run_checks(star, cand, st(star)), "density")
+    wide = candidate(star, "periodic", START + 0.3 + 0.6 * np.arange(40), 0.324, 1e-3, period=0.6)  # D/P 0.54
+    planet = candidate(star, "periodic", START + 1.0 + 3.0 * np.arange(8), 0.1, 1e-3, period=3.0)  # D/P 0.033
+    mono = candidate(star, "mono", [T_MONO], 0.324, 1e-3)  # no period: the rule does not apply
+    monkeypatch.setitem(config.TH, "chk_density_max_duty", np.inf)
+    off = [density(c) for c in (wide, planet, mono)]
+    assert "D/P" not in off[0].note
+    monkeypatch.setitem(config.TH, "chk_density_max_duty", 1 / 3)
+    r = density(wide)
+    assert r.status == "fail" and r.value == pytest.approx(0.54) and r.note == "D/P 0.540 > 0.333"
+    assert [(r.status, r.note) for r in map(density, (planet, mono))] == [(r.status, r.note) for r in off[1:]]
 
 
 def test_density_mono_short_flags(short_mono):
