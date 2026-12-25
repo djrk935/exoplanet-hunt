@@ -4,10 +4,13 @@ version = "0.1.0"
 requires-python = ">=3.12"
 dependencies = [
     "astroquery>=0.4.12",
+    "certifi>=2026.11.20",
     "lightkurve>=2.6.0",
     "matplotlib>=3.11.2",
+    "numpy",
     "pandas>=2.3.3",
-    "pytest>=9.2.0",
+    "pyarrow",
+    "scipy>=1.18.1",
     "transitleastsquares>=2.3.0",
     "wotan>=2.1.2",
 ]
@@ -15,4 +18,30 @@ dependencies = [
 [dependency-groups]
 dev = [
     "maturin>=1.17.0",
+    "pytest>=9.2.0",
 ]
+
+[project.scripts]
+hunt = "exoplanets.cli:main"
+
+[build-system]
+requires = ["maturin>=1.17,<2"]
+build-backend = "maturin"
+
+[tool.maturin]
+module-name = "exoplanets._core"
+python-source = "src"
+profile = "release"
+
+[tool.uv]
+cache-keys = [
+    { file = "pyproject.toml" },
+    { file = "Cargo.toml" },
+    { file = "Cargo.lock" },
+    { file = "src/**/*.rs" },
+]
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+addopts = '-m "not network"'
+markers = ["network: tests that touch the network"]

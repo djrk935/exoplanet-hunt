@@ -1,0 +1,4 @@
+tic_id,pl_name,pl_orbper,pl_tranmid,pl_trandur,pl_trandep,tran_flag,pl_orbpererr1,pl_tranmiderr1
+"TIC 207778235","HD 120056 b",324.5,,,,0,,
+"TIC 321688419","Kepler-1711 b",19.8,2458800.5,3.1,0.030120,1,0.0004,0.0015
+"TIC 150428135","TOI-700 d",37.4,2458330.5,3.2,0.15,1,0.0001,0.002
